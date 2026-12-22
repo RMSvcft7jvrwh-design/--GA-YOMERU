@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#12355b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="読める君">
+<meta name="format-detection" content="telephone=no">
+<title>コードが読める君</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="bar">
+  <h1>コードが読める君</h1>
+  <nav class="nav" aria-label="主な操作">
+    <button type="button" id="btn-input">入力</button>
+    <button type="button" id="btn-overview">概要</button>
+    <button type="button" id="btn-search">検索</button>
+    <button type="button" id="btn-files">ファイル</button>
+    <button type="button" id="btn-settings">設定</button>
+    <button type="button" id="btn-clear" class="danger">消去</button>
+  </nav>
+</header>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+<div id="busy" class="busy" hidden>
+  <span id="busy-text">解析中…</span>
+  <button type="button" id="btn-cancel">取消</button>
+</div>
+<main>
+  <section id="view-input" class="view">
+    <p class="lead">コードを貼り付けるか、端末内のファイル／ZIP を選んでください。コードは端末の外へ送信されず、保存もされません。実行もしません。</p>
+    <label class="lbl" for="src-text">コード（貼り付け）</label>
+    <textarea id="src-text" rows="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ここにコードを貼り付け"></textarea>
+    <div class="formrow">
+      <label class="lbl" for="lang-select">言語</label>
+      <select id="lang-select">
+        <option value="">自動判定</option>
+        <option value="java">Java</option>
+        <option value="javascript">JavaScript</option>
+        <option value="python">Python</option>
+        <option value="typescript">TypeScript（近似）</option>
+        <option value="sql">SQL（簡易）</option>
+        <option value="html">HTML（簡易）</option>
+        <option value="css">CSS（簡易）</option>
+      </select>
+      <button type="button" id="btn-analyze" class="primary">字幕を付ける</button>
+    </div>
+    <div class="formrow">
+      <label class="lbl" for="file-input">ファイル／ZIP</label>
+      <input type="file" id="file-input">
+    </div>
+    <div class="formrow">
+      <button type="button" id="btn-sample">サンプルを入れる</button>
+      <span id="offline-state" class="muted"></span>
+    </div>
+    <p class="muted small">確度表示: <span class="badge c-confirmed">確</span>構文や解決済み定義に根拠あり　<span class="badge c-guess">推</span>推測　<span class="badge c-unknown">不</span>情報不足・未対応</p>
+  </section>
+  <section id="view-reader" class="view" hidden>
+    <div class="fileinfo">
+      <div id="file-title" class="ftitle"></div>
+      <div class="formrow tight">
+        <select id="lang-override" aria-label="言語の手動訂正">
+          <option value="">自動判定</option>
+          <option value="java">Java</option>
+          <option value="javascript">JavaScript</option>
+          <option value="python">Python</option>
+          <option value="typescript">TypeScript（近似）</option>
+          <option value="sql">SQL（簡易）</option>
+          <option value="html">HTML（簡易）</option>
+          <option value="css">CSS（簡易）</option>
+        </select>
+        <span id="det-info" class="muted small"></span>
+      </div>
+      <div id="stats" class="muted small"></div>
+      <div id="warn" class="warn" hidden></div>
+    </div>
+    <div class="colhead"><span>行</span><span>原文</span><span>日本語の説明（行をタップで根拠・識別子）</span></div>
+    <div id="rows" class="rows" data-wrap="wrap" data-size="m"></div>
+  </section>
+</main>
+<aside id="panel" class="panel" hidden aria-label="詳細パネル">
+  <div class="panelhead">
+    <strong id="panel-title"></strong>
+    <button type="button" id="panel-close">閉じる</button>
+  </div>
+  <div id="panel-body" class="panelbody"></div>
+</aside>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

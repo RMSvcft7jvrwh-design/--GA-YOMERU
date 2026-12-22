@@ -136,9 +136,10 @@ def call_live(args):
     with locked(args.ledger) as path:
         d=load(path)
         e=reserve(d,args.max_tokens,amount(args.balance),args.checked_at,prompt,args.output)
+        e["effort"]=args.effort
         atomic(path,d)  # durably reserve before the only HTTP request
         body={"model":MODEL,"max_tokens":args.max_tokens,"messages":[{"role":"user","content":prompt}],
-              "inference_geo":"global","stream":False}
+              "inference_geo":"global","stream":False,"output_config":{"effort":args.effort}}
         req=urllib.request.Request(URL,method="POST",data=json.dumps(body).encode(),
             headers={"Authorization":"Bearer "+token,"anthropic-version":API_VERSION,
                      "content-type":"application/json"})
@@ -188,6 +189,7 @@ def main():
     run.add_argument("--ant",required=True);run.add_argument("--profile",required=True)
     run.add_argument("--prompt",type=pathlib.Path,required=True);run.add_argument("--output",type=pathlib.Path,required=True)
     run.add_argument("--max-tokens",type=int,required=True)
+    run.add_argument("--effort",choices=("low","medium","high"),required=True)
     for p in (run,subs.add_parser("confirm")):
         p.add_argument("--balance",required=True);p.add_argument("--checked-at",required=True)
     args=ap.parse_args()
@@ -210,3 +212,4 @@ if __name__=="__main__":
     except (RuntimeError,ValueError,KeyError,OSError,subprocess.SubprocessError) as exc:
         # Error types only; don't expose tokens or raw request data.
         print("STOP:",type(exc).__name__,file=sys.stderr);sys.exit(2)
+

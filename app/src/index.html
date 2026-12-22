@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#17202c">
+<title>コードが読める君</title>
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+</head>
+<body>
+<header><strong>コードが読める君</strong><span>Java • 試作 G2</span></header>
+<main>
+<section class="input-panel">
+<label for="source">コードを貼り付ける</label>
+<textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="class Hello { ... }"></textarea>
+<div class="actions"><label class="button">ファイルを開く<input type="file" id="file" accept=".java,text/plain"></label><button id="read">読む</button><button id="clear">消去</button></div>
+<p id="status" role="status">入力は端末内で処理し、保存しません。</p>
+</section>
+<section id="results" hidden>
+<details id="summary"><summary>全体の構造・定義</summary><ul id="overview"></ul><ul id="symbols"></ul></details>
+<div class="row heading"><span>コード</span><span>日本語の字幕</span></div>
+<div id="rows"></div>
+</section>
+</main>
+<footer>静的解析・Javaのみ。メソッドの実際の動作や設計意図は推測しません。</footer>
+<script type="module" src="app.mjs"></script>
+</body></html>

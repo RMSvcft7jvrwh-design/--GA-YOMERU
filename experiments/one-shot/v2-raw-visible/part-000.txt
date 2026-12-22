@@ -1,0 +1,358 @@
+<<<BEGIN PROJECT>>>
+<<<FILE README-v2.md>>>
+# v2 完了ノート（v1 の続き）
+
+v1 は `src/core/identifiers.js` の途中で打ち切られました。v2 では同ファイルを先頭から再出力し、未出力だった残りのソースとテストをすべて追加しました。v1 の完成済み 14 ファイルは変更していません。
+
+**作成時点でビルド・テスト・実機確認は一切実行していません。** 下記はすべて未検証です。
+
+## v2 で追加・再出力したファイル
+
+- `src/core/identifiers.js`（全文再出力）、`dict-api.js`、`explain.js`、`lang-java.js`、`lang-javascript.js`、`lang-python.js`、`simple.js`、`zip.js`、`project.js`、`analyze.js`
+- `src/worker.js`、`src/app.js`
+- `tests/helpers.mjs`、`tests/core.test.mjs`、`tests/zip.test.mjs`、`tests/parse.test.mjs`、`tests/static.test.mjs`
+
+## v1 の README に対する訂正（README.md 自体は再出力していません）
+
+- **辞書の規模**: 「Java 約 100、JavaScript 約 100、Python 約 110 項目」と書きましたが、実際はそれより少なめです（各言語おおむね 80〜100 項目）。正確な件数は `apiCount()` で確認できます。
+- **言語仕様オブジェクトの形**: `handlers`、`defKinds`、`literalType`、`ctorType` に加え、任意で `resolveType`、`globalType`、`memberType`、`preClass`、`plainKinds` を持ちます。`nestedFunc` という項目はありません。無名関数の本体は共通エンジンが処理します。
+- **言語の登録先**: `src/core/analyze.js` の `TREE` です（README の記載どおり）。
+- **依存の注入**: `zip.js` は `Inflate` を、`analyze.js` は `getParser` を引数で受け取ります。ブラウザでは `worker.js` が `dist/vendor/` の同梱物を渡し、テストでは `node_modules` の同じパッケージを渡します。
+- **ZIP の対象拡張子**: 対応言語の拡張子に加え、`json` `md` `txt` `xml` `yml` `yaml` `properties` を本文表示用に読み込みます。これらは説明なしで表示されます。
+- **ZIP 内の過大な展開**: 宣言サイズを超えて展開されるエントリを見つけた場合は、スキップではなく ZIP 全体を拒否します。
+- **型未解決時の文言**: 「（型が未解決または辞書未収録のため具体的な動作は不明）」と表示します。
+- **オブジェクトリテラルの項目行・メソッドチェーンの継続行**: スコープ情報を使わない後段処理で字幕を付けるため、常に「推測」または「不明」になります。
+- **インポートされた Java のクラス名**: ファイル外の型として扱うため、その静的メソッド呼び出しは「不明」になります（java.util など辞書収録の型は除く）。
+<<<END FILE>>>
+<<<FILE src/core/identifiers.js>>>
+// 識別子の分割と単語・略語辞書。ここで得られる読みは命名からの「推測」であり、確定情報ではない。
+const parse = (s) => new Map(s.split(',').map((x) => { const i = x.indexOf(':'); return [x.slice(0, i), x.slice(i + 1)]; }));
+
+export const WORDS = parse('get:取得する,set:設定する,is:〜かどうか,has:〜を持つか,can:〜できるか,add:追加する,remove:削除する,delete:削除する,create:作成する,make:作る,build:組み立てる,update:更新する,find:探す,search:検索する,load:読み込む,save:保存する,read:読む,write:書く,open:開く,close:閉じる,send:送る,receive:受け取る,parse:解析する,format:整形する,convert:変換する,calculate:計算する,compute:計算する,check:確認する,validate:検証する,handle:処理する,process:処理する,run:実行する,execute:実行する,start:開始する,stop:停止する,reset:リセットする,clear:消去する,show:表示する,hide:隠す,render:描画する,print:出力する,sort:並べ替える,filter:絞り込む,map:対応付け／マップ,merge:結合する,split:分割する,join:連結する,copy:複製する,move:移動する,fetch:取得する,click:クリック,change:変更,select:選択,submit:送信,toggle:切り替える,enable:有効にする,disable:無効にする,count:個数,user:ユーザー,name:名前,list:リスト,array:配列,item:項目,items:項目（複数）,element:要素,index:位置（添字）,total:合計,sum:合計,size:大きさ,length:長さ,max:最大,min:最小,average:平均,value:値,key:キー,data:データ,result:結果,error:エラー,message:メッセージ,text:テキスト,string:文字列,number:数値,file:ファイル,path:パス,url:URL,date:日付,time:時刻,price:価格,amount:数量・金額,order:注文／順序,account:口座・アカウント,balance:残高,email:メール,password:パスワード,input:入力,output:出力,request:リクエスト,response:レスポンス,config:設定,option:オプション,options:オプション（複数）,flag:フラグ,status:状態,state:状態,type:種類・型,mode:モード,first:最初,last:最後,next:次,current:現在の,new:新しい,old:古い,all:すべて,by:〜で,to:〜へ,from:〜から,of:〜の,with:〜付き,and:と,or:または,not:〜でない,on:〜のとき,in:〜の中,for:〜用,main:主処理,test:テスト,handler:処理係,listener:監視係,manager:管理係,service:サービス,controller:制御係,model:モデル,view:表示,page:ページ,button:ボタン,form:フォーム,table:表,line:行,word:単語,char:文字,code:コード,token:トークン,node:ノード,tree:木,parent:親,child:子,children:子（複数）,left:左,right:右,top:上,bottom:下,width:幅,height:高さ,color:色,image:画像,cart:カート,product:商品,customer:顧客,stock:在庫,score:点数,level:レベル,player:プレイヤー,game:ゲーム,timer:タイマー,cache:キャッシュ,queue:待ち行列,stack:スタック,buffer:バッファ,stream:ストリーム,reader:読み取り係,writer:書き込み係,parser:解析器,builder:組み立て係,factory:生成係,helper:補助,default:既定,empty:空,valid:有効,invalid:無効,active:有効中,visible:表示中,done:完了,ready:準備完了,success:成功,fail:失敗,retry:再試行,limit:上限,offset:開始位置,end:終了,begin:開始,source:元,target:対象,origin:原点,title:題名,content:内容,body:本体,header:ヘッダー,footer:フッター,id:識別子,area:面積・領域,radius:半径,age:年齢,tax:税,rate:割合,discount:割引,quantity:数量,callback:後で呼ばれる関数,event:イベント,init:初期化する,initialize:初期化する,append:末尾に追加する,insert:挿入する,push:末尾に追加する,pop:取り出す,contains:含むか,equals:等しいか,compare:比較する,connect:接続する,log:記録する,exit:終了する');
+
+export const ABBR = parse('i:ループカウンタ（慣習）,j:ループカウンタ（慣習）,k:ループカウンタ／キー,n:個数（number）,m:個数／マップ,e:例外（exception）／イベント（event）／要素（element）,err:エラー（error）,ex:例外（exception）,exc:例外（exception）,cnt:個数（count）,idx:位置（index）,len:長さ（length）,num:数（number）,str:文字列（string）,msg:メッセージ（message）,btn:ボタン（button）,img:画像（image）,cfg:設定（config）,conf:設定（config）,ctx:文脈（context）,req:リクエスト（request）,res:レスポンス（response）／結果（result）,resp:レスポンス（response）,db:データベース,tmp:一時的（temporary）,temp:一時的（temporary）／温度（temperature）,val:値（value）,arg:引数（argument）,args:引数（複数）,kwargs:キーワード引数（複数）,param:引数（parameter）,params:引数（複数）,fn:関数（function）,func:関数（function）,cb:コールバック（callback）,obj:オブジェクト（object）,arr:配列（array）,el:要素（element）,elem:要素（element）,attr:属性（attribute）,src:元（source）,dst:先（destination）,dest:先（destination）,dir:ディレクトリ（directory）,fmt:書式（format）,buf:バッファ（buffer）,ptr:ポインタ（pointer）,ref:参照（reference）,prev:前（previous）,cur:現在（current）,curr:現在（current）,init:初期化（initialize）,calc:計算（calculate）,avg:平均（average）,qty:数量（quantity）,pos:位置（position）,sz:大きさ（size）,max:最大（maximum）,min:最小（minimum）,id:識別子（identifier）,util:補助（utility）,utils:補助（utility）,env:環境（environment）,auth:認証（authentication）,admin:管理者（administrator）,info:情報（information）,doc:文書（document）,desc:説明（description）／降順（descending）,asc:昇順（ascending）,col:列（column）,row:行,x:横位置／任意の値,y:縦位置／任意の値,s:文字列（string）の慣習,t:時刻／型の慣習,v:値（value）の慣習,p:ポインタ／パラメータの慣習,sb:StringBuilder の慣習,io:入出力（input/output）,ui:画面（user interface）,api:API,sql:SQL,json:JSON,xml:XML,html:HTML,css:CSS,http:HTTP,uri:URI,uuid:UUID');
+
+// camelCase / PascalCase / snake_case / kebab-case / 数字を境界として分割する。
+export function splitIdentifier(name) {
+  const s = String(name || '').replace(/^[_$]+|[_$]+$/g, '');
+  if (!s) return [];
+  return s
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/([A-Za-z])([0-9])/g, '$1 $2')
+    .replace(/([0-9])([A-Za-z])/g, '$1 $2')
+    .split(/[\s_\-$]+/)
+    .filter(Boolean)
+    .map((p) => p.toLowerCase());
+}
+
+// 戻り値は常に certainty: 'guess'。意味が 1 つも引けなければ known: false。
+export function explainIdentifier(name) {
+  const parts = splitIdentifier(name).map((part) => {
+    if (ABBR.has(part) && (part.length <= 2 || !WORDS.has(part))) return { part, meaning: ABBR.get(part), source: 'abbr' };
+    if (WORDS.has(part)) return { part, meaning: WORDS.get(part), source: 'word' };
+    if (ABBR.has(part)) return { part, meaning: ABBR.get(part), source: 'abbr' };
+    if (part.length > 3 && part.endsWith('s') && WORDS.has(part.slice(0, -1))) return { part, meaning: WORDS.get(part.slice(0, -1)) + '（複数）', source: 'word' };
+    return { part, meaning: null, source: null };
+  });
+  const known = parts.some((p) => p.meaning);
+  const reading = parts.map((p) => (p.meaning ? `${p.part}＝${p.meaning}` : `${p.part}＝?`)).join(' ＋ ');
+  return { name: String(name), parts, known, reading, certainty: 'guess' };
+}
+
+export function searchWords(query, limit = 20) {
+  const q = String(query || '').toLowerCase().trim();
+  const out = [];
+  if (!q) return out;
+  for (const [dict, source] of [[ABBR, 'abbr'], [WORDS, 'word']]) {
+    for (const [k, v] of dict) {
+      if (out.length >= limit) return out;
+      if (k === q || (q.length >= 2 && k.includes(q))) out.push({ part: k, meaning: v, source });
+    }
+  }
+  return out;
+}
+<<<END FILE>>>
+<<<FILE src/core/dict-api.js>>>
+// API 辞書。1 行 = 所有者|メンバー(シグネチャ)|説明。
+// 説明が "=" で始まるものは「値を表す名詞句」、それ以外は「動作を表す文」。
+// {r}=レシーバ、{a}=全引数、{0} {1}=個別引数。公式仕様を独自に要約したもので、原文の転載ではない。
+export const API_META = {
+  java: { label: 'Java', version: 'Java SE 17', source: 'Java SE API 仕様（java.lang / java.util）の要約' },
+  javascript: { label: 'JavaScript', version: 'ECMAScript 2023', source: 'ECMAScript 仕様と主要ブラウザ API の要約' },
+  python: { label: 'Python', version: 'Python 3.12', source: 'Python 標準ライブラリ リファレンスの要約' },
+};
+
+const RAW = {
+  java: `
+System.out|println(x)|{a} を標準出力に表示して改行する
+System.out|print(x)|{a} を標準出力に表示する（改行なし）
+System.out|printf(format, args)|書式 {0} に従って値を標準出力に表示する
+String|length()|={r} の文字数
+String|charAt(i)|={r} の {0} 番目（0 始まり）の文字
+String|equals(o)|={r} と {0} の内容が等しいかどうか
+String|equalsIgnoreCase(s)|={r} と {0} が大文字小文字を無視して等しいかどうか
+String|isEmpty()|={r} が空文字列かどうか
+String|isBlank()|={r} が空または空白だけかどうか
+String|substring(begin, end)|={r} の部分文字列（位置 {a}）
+String|indexOf(s)|={r} の中で {0} が最初に現れる位置（なければ -1）
+String|contains(s)|={r} が {0} を含むかどうか
+String|startsWith(s)|={r} が {0} で始まるかどうか
+String|endsWith(s)|={r} が {0} で終わるかどうか
+String|toUpperCase()|={r} を大文字にした文字列
+String|toLowerCase()|={r} を小文字にした文字列
+String|trim()|={r} の前後の空白を除いた文字列
+String|split(regex)|={r} を {0} で区切った文字列の配列
+String|replace(a, b)|={r} の中の {0} を {1} に置き換えた文字列
+String|compareTo(s)|={r} と {0} を辞書順で比べた結果（負・0・正）
+String|concat(s)|={r} の後ろに {0} を連結した文字列
+String|format(format, args)|=書式 {0} に値を埋め込んだ文字列
+String|valueOf(x)|={0} を文字列にした値
+String|join(sep, items)|=区切り {0} で要素を連結した文字列
+String|toCharArray()|={r} を 1 文字ずつに分けた配列
+StringBuilder|append(x)|{r} の末尾に {0} を追加する
+StringBuilder|toString()|={r} の内容を文字列にした値
+StringBuilder|length()|={r} の現在の文字数
+StringBuilder|reverse()|{r} の文字の並びを逆にする
+StringBuilder|insert(i, x)|{r} の位置 {0} に {1} を挿入する
+List|add(e)|{r} に {a} を追加する（引数 1 つなら末尾、2 つなら指定位置）
+List|get(i)|={r} の {0} 番目（0 始まり）の要素
+List|set(i, e)|{r} の {0} 番目の要素を {1} に置き換える
+List|remove(x)|{r} から {0}（位置または要素）を削除する
+List|size()|={r} の要素数
+List|isEmpty()|={r} が空かどうか
+List|clear()|{r} の要素をすべて削除する
+List|contains(o)|={r} が {0} を含むかどうか
+List|indexOf(o)|={r} の中で {0} が最初に現れる位置（なければ -1）
+List|addAll(c)|{r} に {0} の全要素を追加する
+List|sort(c)|{r} を {0} の順序で並べ替える
+List|forEach(action)|{r} の各要素に対して {0} を順に実行する
+List|stream()|={r} の要素を順に流すストリーム
+List|iterator()|={r} の要素を順にたどる反復子
+List|of(items)|={a} を要素とする変更不可のリスト
+Map|put(k, v)|{r} にキー {0}・値 {1} の対応を登録する（同じキーがあれば上書き）
+Map|get(k)|={r} でキー {0} に対応する値（なければ null）
+Map|getOrDefault(k, d)|={r} でキー {0} に対応する値（なければ {1}）
+Map|containsKey(k)|={r} にキー {0} があるかどうか
+Map|containsValue(v)|={r} に値 {0} があるかどうか
+Map|remove(k)|{r} からキー {0} の対応を削除する
+Map|size()|={r} の対応の件数
+Map|isEmpty()|={r} が空かどうか
+Map|clear()|{r} の対応をすべて削除する
+Map|keySet()|={r} の全キーの集合
+Map|values()|={r} の全値の集まり
+Map|entrySet()|={r} の（キー, 値）の組の集合
+Map|putIfAbsent(k, v)|{r} にキー {0} がなければ値 {1} を登録する
+Set|add(e)|{r} に {0} を追加する（既にあれば何もしない）
+Set|contains(o)|={r} が {0} を含むかどうか
+Set|remove(o)|{r} から {0} を削除する
+Set|size()|={r} の要素数
+Set|isEmpty()|={r} が空かどうか
+Set|clear()|{r} の要素をすべて削除する
+Math|max(a, b)|={0} と {1} の大きい方
+Math|min(a, b)|={0} と {1} の小さい方
+Math|abs(x)|={0} の絶対値
+Math|sqrt(x)|={0} の平方根
+Math|pow(a, b)|={0} の {1} 乗
+Math|random()|=0 以上 1 未満の乱数
+Math|round(x)|={0} を四捨五入した整数
+Math|floor(x)|={0} 以下の最大の整数値
+Math|ceil(x)|={0} 以上の最小の整数値
+Integer|parseInt(s)|=文字列 {0} を整数に変換した値（変換できなければ例外）
+Integer|valueOf(x)|={0} を Integer にした値
+Integer|toString(x)|={0} を文字列にした値
+Double|parseDouble(s)|=文字列 {0} を小数に変換した値（変換できなければ例外）
+Arrays|asList(items)|={a} を要素とする固定長のリスト
+Arrays|sort(a)|配列 {0} を昇順に並べ替える
+Arrays|toString(a)|=配列 {0} の内容を表す文字列
+Arrays|fill(a, v)|配列 {0} の全要素を {1} にする
+Arrays|copyOf(a, n)|=配列 {0} を長さ {1} で複製した新しい配列
+Collections|sort(list)|リスト {0} を昇順に並べ替える
+Collections|reverse(list)|リスト {0} の並びを逆にする
+Collections|shuffle(list)|リスト {0} の並びを無作為に入れ替える
+Collections|max(c)|={0} の最大の要素
+Collections|min(c)|={0} の最小の要素
+Objects|equals(a, b)|={0} と {1} が等しいかどうか（null でも安全に比較）
+Objects|requireNonNull(x)|{0} が null なら例外を投げ、そうでなければそのまま返す
+Objects|isNull(x)|={0} が null かどうか
+Scanner|nextLine()|={r} から 1 行読み取った文字列
+Scanner|nextInt()|={r} から読み取った次の整数
+Scanner|next()|={r} から読み取った次の単語
+Scanner|hasNext()|={r} にまだ入力が残っているかどうか
+Scanner|hasNextLine()|={r} に次の行があるかどうか
+Scanner|close()|{r} を閉じる
+Thread|sleep(ms)|{0} ミリ秒のあいだ現在のスレッドを止める
+`,
+  javascript: `
+console|log(items)|{a} をコンソールに出力する
+console|error(items)|{a} をエラーとしてコンソールに出力する
+console|warn(items)|{a} を警告としてコンソールに出力する
+console|info(items)|{a} を情報としてコンソールに出力する
+console|table(data)|{0} を表形式でコンソールに出力する
+Math|max(items)|={a} のうち最大の値
+Math|min(items)|={a} のうち最小の値
+Math|floor(x)|={0} の小数点以下を切り捨てた値
+Math|ceil(x)|={0} の小数点以下を切り上げた値
+Math|round(x)|={0} を四捨五入した値
+Math|trunc(x)|={0} の小数部分を取り除いた値
+Math|abs(x)|={0} の絶対値
+Math|sqrt(x)|={0} の平方根
+Math|pow(a, b)|={0} の {1} 乗
+Math|random()|=0 以上 1 未満の乱数
+JSON|parse(text)|=JSON 文字列 {0} を解析して得た値
+JSON|stringify(value)|={0} を JSON 文字列にした値
+Object|keys(o)|={0} のキー（プロパティ名）の配列
+Object|values(o)|={0} の値の配列
+Object|entries(o)|={0} の [キー, 値] の組の配列
+Object|assign(target, sources)|{0} に残りの引数のプロパティを上書きコピーする
+Object|freeze(o)|{0} を変更できないよう凍結する
+ArrayStatic|isArray(x)|={0} が配列かどうか
+ArrayStatic|from(x)|={0} から作った新しい配列
+ArrayStatic|of(items)|={a} を要素とする新しい配列
+Number|isInteger(x)|={0} が整数かどうか
+Number|isNaN(x)|={0} が NaN かどうか
+Number|parseFloat(s)|=文字列 {0} を小数として解釈した値
+Promise|all(list)|={0} のすべてが完了したときに結果の配列で完了する Promise
+Promise|resolve(v)|={0} で完了済みの Promise
+Promise|reject(e)|={0} を理由に失敗した Promise
+Array|push(items)|{r} の末尾に {a} を追加する
+Array|pop()|{r} の末尾の要素を取り除く（取り除いた要素が結果になる）
+Array|shift()|{r} の先頭の要素を取り除く（取り除いた要素が結果になる）
+Array|unshift(items)|{r} の先頭に {a} を追加する
+Array|map(fn)|={r} の各要素に {0} を適用した結果を集めた新しい配列
+Array|filter(fn)|={r} のうち {0} が真を返す要素だけを集めた新しい配列
+Array|forEach(fn)|{r} の各要素に対して {0} を順に実行する
+Array|reduce(fn, init)|={r} の要素を {0} で順にまとめた 1 つの値（引数: {a}）
+Array|find(fn)|={r} のうち {0} が真を返す最初の要素（なければ undefined）
+Array|findIndex(fn)|={r} のうち {0} が真を返す最初の要素の位置（なければ -1）
+Array|some(fn)|={r} に {0} が真を返す要素が 1 つでもあるかどうか
+Array|every(fn)|={r} のすべての要素で {0} が真を返すかどうか
+Array|includes(x)|={r} が {0} を含むかどうか
+Array|indexOf(x)|={r} の中で {0} が最初に現れる位置（なければ -1）
+Array|join(sep)|={r} の要素を区切り（{a}）で連結した文字列
+Array|slice(begin, end)|={r} の一部（位置 {a}）を取り出した新しい配列
+Array|splice(start, count)|{r} の位置 {0} から要素を削除・挿入する（配列自体を変更）
+Array|concat(items)|={r} と {a} をつなげた新しい配列
+Array|sort(compare)|{r} を並べ替える（配列自体を変更）
+Array|reverse()|{r} の並びを逆にする（配列自体を変更）
+Array|flat()|={r} の入れ子を 1 段ほどいた新しい配列
+String|toUpperCase()|={r} を大文字にした文字列
+String|toLowerCase()|={r} を小文字にした文字列
+String|trim()|={r} の前後の空白を除いた文字列
+String|split(sep)|={r} を {0} で区切った配列
+String|includes(s)|={r} が {0} を含むかどうか
+String|startsWith(s)|={r} が {0} で始まるかどうか
+String|endsWith(s)|={r} が {0} で終わるかどうか
+String|indexOf(s)|={r} の中で {0} が最初に現れる位置（なければ -1）
+String|slice(begin, end)|={r} の一部（位置 {a}）を取り出した文字列
+String|substring(begin, end)|={r} の一部（位置 {a}）を取り出した文字列
+String|replace(a, b)|={r} の中で最初に一致した {0} を {1} に置き換えた文字列
+String|replaceAll(a, b)|={r} の中の {0} をすべて {1} に置き換えた文字列
+String|padStart(n, s)|={r} の先頭を埋めて長さ {0} にした文字列
+String|charAt(i)|={r} の {0} 番目（0 始まり）の文字
+String|repeat(n)|={r} を {0} 回くり返した文字列
+Map|set(k, v)|{r} にキー {0}・値 {1} の対応を登録する（同じキーがあれば上書き）
+Map|get(k)|={r} でキー {0} に対応する値（なければ undefined）
+Map|has(k)|={r} にキー {0} があるかどうか
+Map|delete(k)|{r} からキー {0} の対応を削除する
+Map|clear()|{r} の対応をすべて削除する
+Map|forEach(fn)|{r} の各対応に対して {0} を順に実行する
+Map|keys()|={r} の全キーの並び
+Map|values()|={r} の全値の並び
+Map|entries()|={r} の [キー, 値] の組の並び
+Set|add(x)|{r} に {0} を追加する（既にあれば何もしない）
+Set|has(x)|={r} が {0} を含むかどうか
+Set|delete(x)|{r} から {0} を削除する
+Set|clear()|{r} の要素をすべて削除する
+Set|forEach(fn)|{r} の各要素に対して {0} を順に実行する
+document|getElementById(id)|=id が {0} の要素（なければ null）
+document|querySelector(sel)|=セレクタ {0} に合う最初の要素（なければ null）
+document|querySelectorAll(sel)|=セレクタ {0} に合うすべての要素の一覧
+document|createElement(tag)|={0} 要素を新しく作ったもの（まだ画面には追加されない）
+document|addEventListener(type, fn)|文書で {0} イベントが起きたら {1} を実行するよう登録する
+|parseInt(s)|=文字列 {0} を整数として解釈した値（解釈できなければ NaN）
+|parseFloat(s)|=文字列 {0} を小数として解釈した値（解釈できなければ NaN）
+|isNaN(x)|={0} が数値でない（NaN になる）かどうか
+|setTimeout(fn, ms)|{1} ミリ秒後に {0} を 1 回実行するよう予約する
+|setInterval(fn, ms)|{1} ミリ秒ごとに {0} をくり返し実行するよう予約する
+|clearTimeout(id)|{0} の予約（setTimeout）を取り消す
+|clearInterval(id)|{0} のくり返し予約（setInterval）を取り消す
+|alert(msg)|{0} を警告ダイアログで表示する（ブラウザ環境）
+|String(x)|={0} を文字列に変換した値
+|Number(x)|={0} を数値に変換した値
+|Boolean(x)|={0} を真偽値に変換した値
+|require(id)|=モジュール {0} を読み込んだ結果（CommonJS 環境）
+`,
+  python: `
+|print(items)|{a} を標準出力に表示する
+|len(x)|={0} の要素数（長さ）
+|range(args)|=range({a}) が表す整数の並び（終了値は含まない）
+|int(x)|={0} を整数に変換した値
+|float(x)|={0} を小数に変換した値
+|str(x)|={0} を文字列に変換した値
+|bool(x)|={0} を真偽値に変換した値
+|list(x)|={a} から作った新しいリスト
+|dict(x)|={a} から作った新しい辞書
+|set(x)|={a} から作った新しい集合
+|tuple(x)|={a} から作ったタプル
+|input(prompt)|=キーボードから 1 行読み取った文字列（表示メッセージ: {a}）
+|sum(xs)|={0} の要素の合計
+|max(args)|={a} のうち最大の値
+|min(args)|={a} のうち最小の値
+|abs(x)|={0} の絶対値
+|round(x)|={a} を丸めた値
+|sorted(xs)|={0} を並べ替えた新しいリスト（元は変更しない）
+|reversed(xs)|={0} を逆順にたどる並び
+|enumerate(xs)|={0} の（番号, 要素）の組の並び
+|zip(args)|={a} の同じ位置の要素を組にした並び
+|map(fn, xs)|={1} の各要素に {0} を適用した結果の並び
+|filter(fn, xs)|={1} のうち {0} が真を返す要素の並び
+|open(path, mode)|=ファイル {0} を開いたファイルオブジェクト（引数: {a}）
+|isinstance(x, t)|={0} が {1} 型（またはその派生型）かどうか
+|type(x)|={0} の型
+|any(xs)|={0} に真の要素が 1 つでもあるかどうか
+|all(xs)|={0} の要素がすべて真かどうか
+|super()|=親クラスとして扱った自身（親のメソッドを呼ぶためのもの）
+list|append(x)|{r} の末尾に {0} を追加する
+list|extend(xs)|{r} の末尾に {0} の全要素を追加する
+list|insert(i, x)|{r} の位置 {0} に {1} を挿入する
+list|remove(x)|{r} から最初に見つかった {0} を削除する
+list|pop(i)|{r} から要素を取り除く（引数なしなら末尾。取り除いた要素が結果になる）
+list|clear()|{r} の要素をすべて削除する
+list|sort()|{r} を並べ替える（リスト自体を変更）
+list|reverse()|{r} の並びを逆にする（リスト自体を変更）
+list|index(x)|={r} の中で {0} が最初に現れる位置（なければ例外）
+list|count(x)|={r} の中の {0} の個数
+list|copy()|={r} の浅い複製
+dict|get(k, d)|={r} でキー {0} に対応する値（なければ既定値。引数: {a}）
+dict|keys()|={r} の全キーの並び
+dict|values()|={r} の全値の並び
+dict|items()|={r} の（キー, 値）の組の並び
+dict|pop(k)|{r} からキー {0} の対応を取り除く（その値が結果になる）
+dict|update(other)|{r} に {0} の対応を上書きで取り込む
+dict|setdefault(k, d)|{r} にキー {0} がなければ既定値を登録し、その値を得る
+dict|clear()|{r} の対応をすべて削除する
+str|upper()|={r} を大文字にした文字列
+str|lower()|={r} を小文字にした文字列
+str|strip()|={r} の前後の空白を除いた文字列
+str|split(sep)|={r} を区切り（{a}）で分けたリスト
+str|join(xs)|={0} の要素を {r} を区切りとして連結した文字列
+str|replace(a, b)|={r} の中の {0} を {1} に置き換えた文字列
+str|startswith(s)|={r} が {0} で始まるかどうか
+str|endswith(s)|={r} が {0} で終わるかどうか
+str|format(args)|={r} の波括弧の部分に {a} を埋め込んだ文字列
+str|find(s)|={r} の中で {0} が最初に現れる位置（なければ -1）
+str|isdigit()|={r} が数字だけでできているかどうか
+str|count(s)|={r} の中の {0} の出現回数
+set|add(x)|{r} に {0} を追加する（既にあれば何もしない）
+set|remove(x)|{r} から {0} を削除する（なければ例外）
+set|discard(x)|{r} から {0} を削除する（なくても何もしない）
+set|clear()|{r} の要素をすべて削除する
+set|union(other)|={r} と {0} を合わせた新しい集合
+math|sqrt(x)|={0} の平方根
+math|floor(x)|={0} 以下の最大の整数
+math|ceil(x)|={0} 以上の最小の整数
+math|pow(a, b)|={0} の {1} 乗
+math|fabs(x)|={0} の絶対値
+os|getcwd()|=現在の作業ディレクトリのパス
+os|listdir(p)|=ディレクトリ {a} の中の名前

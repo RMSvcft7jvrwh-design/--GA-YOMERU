@@ -1,0 +1,426 @@
+g) && lang !== 'typescript')) {
+    warnings.push(lang ? `${lang} は未対応の言語です。原文のみ表示します。` : '言語を判定できませんでした。言語を手動で選ぶと説明を表示できます。');
+    const out = lines.map((t, i) => (t.trim()
+      ? { n: i + 1, text: t, sub: '（言語が不明なため説明なし）', conf: 'unknown', kind: 'other', ev: ['言語が判定できない、または未対応'], ids: [] }
+      : { n: i + 1, text: t, sub: '', conf: null, kind: 'blank', ev: [], ids: [] }));
+    return { ...base, lang: 'unknown', langLabel: LANG_LABELS.unknown, lines: out, overview: emptyOverview(), stats: stats(out) };
+  }
+
+  if (SIMPLE.has(lang)) {
+    warnings.push(`${LANG_LABELS[lang]} は行単位の簡易解析です。説明はすべて推測扱いで、定義・参照の解決は行いません。`);
+    const r = analyzeSimple(lang, lines);
+    const ov = emptyOverview();
+    ov.structure = r.structure;
+    return { ...base, lines: r.lines, overview: ov, defs: r.structure, stats: stats(r.lines) };
+  }
+
+  const specId = lang === 'typescript' ? 'javascript' : lang;
+  if (lang === 'typescript') warnings.push('TypeScript は JavaScript の文法で近似解析しています。型注釈などは構文エラーの範囲として表示され、説明が欠けたり推測になったりします。');
+  if (!getParser) throw new InputError('構文解析器が利用できません');
+  const parser = await getParser(specId);
+  const tree = parser.parse(norm);
+  if (!tree) throw new InputError('構文解析に失敗しました');
+  let eng;
+  try {
+    eng = new Engine(TREE[specId], norm, tree.rootNode, lines.length).run();
+  } finally {
+    // 行データを作ってから解放するため、ここでは解放しない
+  }
+  const outLines = eng.finishLines(lines);
+  if (tree.delete) tree.delete();
+  if (eng.errors.length) warnings.push(`構文エラーが ${eng.errors.length} 箇所あります（最初は L${eng.errors[0].line}）。解析できた部分だけ説明し、近くの説明は推測扱いにしています。`);
+
+  const callMap = new Map();
+  for (const c of eng.calls) {
+    const k = `${c.from}→${c.to}`;
+    if (!callMap.has(k)) callMap.set(k, { from: c.from, to: c.to, defLine: c.defLine, lines: [] });
+    if (callMap.get(k).lines.length < 10) callMap.get(k).lines.push(c.line);
+  }
+  const unresMap = new Map();
+  for (const u of eng.unresolved) {
+    if (!unresMap.has(u.name)) unresMap.set(u.name, { name: u.name, reason: u.reason, lines: [] });
+    if (unresMap.get(u.name).lines.length < 10) unresMap.get(u.name).lines.push(u.line);
+  }
+  const overview = {
+    structure: eng.defs.slice().sort((a, b) => a.line - b.line),
+    order: eng.order,
+    calls: Array.from(callMap.values()).slice(0, 400),
+    unresolved: Array.from(unresMap.values()).slice(0, 300),
+    imports: eng.imports.slice(0, 300),
+    counts: eng.counts,
+  };
+  return { ...base, lines: outLines, overview, defs: overview.structure, decls: eng.declLog, errors: eng.errors, stats: stats(outLines) };
+}
+<<<END FILE>>>
+<<<FILE src/worker.js>>>
+// 解析用 Web Worker。構文解析・ZIP 展開・索引・検索をメインスレッドから隔離する。
+// 入力コードは実行しない。通信は自分自身の同梱資産（WASM）の取得だけ。
+import * as TS from './vendor/web-tree-sitter.js';
+import { Inflate } from './vendor/fflate.js';
+import { analyzeText } from './core/analyze.js';
+import { readZip, isZip } from './core/zip.js';
+import { createProject, indexProject, listFiles, crossLinks, searchProject } from './core/project.js';
+import { LIMITS } from './core/limits.js';
+
+const Parser = TS.Parser || TS.default;
+const Language = TS.Language || (Parser && Parser.Language);
+let ready = null;
+const parsers = new Map();
+let project = null;
+let current = null; // { path, text, inProject }
+
+async function getParser(lang) {
+  if (!Parser || !Language) throw new Error('構文解析ランタイムを読み込めませんでした');
+  if (!ready) ready = Parser.init({ locateFile: (f) => new URL('./vendor/' + f, import.meta.url).href });
+  await ready;
+  if (!parsers.has(lang)) {
+    const res = await fetch(new URL(`./vendor/tree-sitter-${lang}.wasm`, import.meta.url));
+    if (!res.ok) throw new Error(`文法データ（${lang}）を取得できませんでした`);
+    const L = await Language.load(new Uint8Array(await res.arrayBuffer()));
+    const p = new Parser();
+    p.setLanguage(L);
+    parsers.set(lang, p);
+  }
+  return parsers.get(lang);
+}
+
+async function analyzeCurrent(lang) {
+  const result = await analyzeText({ path: current.path, text: current.text, langOverride: lang || '', getParser });
+  if (project && current.inProject) result.links = crossLinks(project, current.path, result);
+  return result;
+}
+
+const progress = (text) => self.postMessage({ progress: text });
+
+const handlers = {
+  async analyze(m) {
+    current = { path: m.path || '', text: String(m.text), inProject: false };
+    return { kind: 'file', result: await analyzeCurrent(m.lang) };
+  },
+  async relang(m) {
+    if (!current) throw new Error('解析対象がありません');
+    return { kind: 'file', result: await analyzeCurrent(m.lang) };
+  },
+  async loadFile(m) {
+    const bytes = new Uint8Array(m.buffer);
+    const name = String(m.name || '');
+    if (/\.zip$/i.test(name) || isZip(bytes)) {
+      progress('ZIP を検査・展開中…');
+      const z = readZip(bytes, { Inflate, deadline: Date.now() + LIMITS.zipTimeoutMs, onProgress: (i, n) => progress(`ZIP を展開中… ${i}/${n}`) });
+      if (!z.files.length) throw new Error(`ZIP 内に読み込めるテキストファイルがありません（スキップ ${z.skipped.length} 件）`);
+      project = createProject(z.files);
+      await indexProject(project, (path, text) => analyzeText({ path, text, getParser }), (n, path) => { if (n % 5 === 1) progress(`索引を作成中… ${n} 件目: ${path.slice(-40)}`); });
+      const files = listFiles(project);
+      const first = files.find((f) => f.indexed) || files[0];
+      current = { path: first.path, text: project.files.get(first.path).text, inProject: true };
+      return { kind: 'zip', files, skipped: z.skipped.slice(0, 300), skippedCount: z.skipped.length, notIndexed: project.notIndexed.length, result: await analyzeCurrent('') };
+    }
+    if (bytes.length > LIMITS.zipMaxFileBytes) throw new Error(`ファイルが大きすぎます（上限 ${Math.floor(LIMITS.zipMaxFileBytes / 1024)}KB）`);
+    if (bytes.indexOf(0) !== -1) throw new Error('バイナリファイルのようです（テキストとして読めません）');
+    project = null;
+    current = { path: name, text: new TextDecoder('utf-8', { fatal: false }).decode(bytes), inProject: false };
+    return { kind: 'file', result: await analyzeCurrent(m.lang) };
+  },
+  async openFile(m) {
+    if (!project || !project.files.has(m.path)) throw new Error('そのファイルはプロジェクト内にありません');
+    current = { path: m.path, text: project.files.get(m.path).text, inProject: true };
+    return { kind: 'file', result: await analyzeCurrent(m.lang) };
+  },
+  async search(m) {
+    if (!project) return { defs: [], refs: [], truncated: false };
+    return searchProject(project, m.query);
+  },
+  async clear() {
+    project = null; current = null;
+    return { cleared: true };
+  },
+};
+
+self.onmessage = async (ev) => {
+  const m = ev.data || {};
+  const h = handlers[m.cmd];
+  if (!h) { self.postMessage({ id: m.id, ok: false, error: '不明な要求です' }); return; }
+  try {
+    const result = await h(m);
+    self.postMessage({ id: m.id, ok: true, result });
+  } catch (err) {
+    const msg = err && err.message ? String(err.message) : '解析中に予期しないエラーが発生しました';
+    self.postMessage({ id: m.id, ok: false, error: msg.slice(0, 300) });
+  }
+};
+<<<END FILE>>>
+<<<FILE src/app.js>>>
+// メインスレッドの UI。DOM はすべて createElement と textContent で構築し、入力を HTML として解釈しない。
+// 入力・解析結果・設定は変数（メモリ）にしか置かず、永続ストレージは使わない。
+import { LIMITS } from './core/limits.js';
+import { LANG_LABELS } from './core/detect.js';
+import { searchApi } from './core/dict-api.js';
+import { explainIdentifier, searchWords } from './core/identifiers.js';
+
+const $ = (id) => document.getElementById(id);
+const CONF_LABEL = { confirmed: '確', guess: '推', unknown: '不' };
+const CONF_LONG = { confirmed: '確定（構文または解決済みの定義・辞書に根拠あり）', guess: '推測（不完全な文脈に基づく候補）', unknown: '不明（情報不足・未対応）' };
+const KIND_LABEL = { class: 'クラス', interface: 'インターフェース', enum: '列挙型', function: '関数', method: 'メソッド', constructor: 'コンストラクタ', block: 'まとまり' };
+
+const state = { worker: null, seq: 0, pending: new Map(), result: null, project: null, hitRow: null };
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
+}
+function badge(conf) {
+  return el('span', `badge c-${conf}`, CONF_LABEL[conf] || '?');
+}
+function setStatus(text, cls) {
+  const s = $('status');
+  s.textContent = text || '';
+  s.className = 'status' + (cls ? ' ' + cls : '');
+}
+function setBusy(text) {
+  $('busy').hidden = !text;
+  if (text) $('busy-text').textContent = text;
+}
+
+// ---- ワーカー ----
+function startWorker() {
+  const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = (ev) => {
+    const m = ev.data || {};
+    if (m.progress) { if (!$('busy').hidden) $('busy-text').textContent = m.progress; return; }
+    const p = state.pending.get(m.id);
+    if (!p) return;
+    state.pending.delete(m.id);
+    clearTimeout(p.timer);
+    if (m.ok) p.resolve(m.result); else p.reject(new Error(m.error || '失敗しました'));
+  };
+  w.onerror = () => resetWorker('解析処理でエラーが発生したため中断しました（このブラウザが未対応の可能性があります）');
+  state.worker = w;
+}
+function resetWorker(reason) {
+  if (state.worker) state.worker.terminate();
+  state.worker = null;
+  for (const p of state.pending.values()) { clearTimeout(p.timer); p.reject(new Error(reason)); }
+  state.pending.clear();
+  if (state.project) { state.project = null; }
+}
+function call(cmd, payload, timeoutMs, transfer) {
+  if (!state.worker) startWorker();
+  const id = ++state.seq;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (state.pending.has(id)) resetWorker(`時間制限（${Math.round(timeoutMs / 1000)} 秒）を超えたため中断しました。入力を小さくして試してください`);
+    }, timeoutMs);
+    state.pending.set(id, { resolve, reject, timer });
+    state.worker.postMessage({ id, cmd, ...payload }, transfer || []);
+  });
+}
+async function run(label, fn) {
+  setBusy(label);
+  setStatus('');
+  try {
+    await fn();
+  } catch (err) {
+    setStatus(err && err.message ? err.message : '失敗しました', 'err');
+  } finally {
+    setBusy('');
+  }
+}
+
+// ---- 表示 ----
+function showView(name) {
+  $('view-input').hidden = name !== 'input';
+  $('view-reader').hidden = name !== 'reader';
+}
+function closePanel() { $('panel').hidden = true; $('panel-body').textContent = ''; }
+function openPanel(title) {
+  $('panel-title').textContent = title;
+  const body = $('panel-body');
+  body.textContent = '';
+  $('panel').hidden = false;
+  return body;
+}
+function linkButton(text, fn) {
+  const b = el('button', 'link', text);
+  b.type = 'button';
+  b.addEventListener('click', fn);
+  return b;
+}
+function jumpTo(line) {
+  showView('reader');
+  const row = document.getElementById('L' + line);
+  if (!row) return;
+  if (state.hitRow) state.hitRow.classList.remove('hit');
+  row.classList.add('hit');
+  state.hitRow = row;
+  row.scrollIntoView({ block: 'center' });
+}
+async function openProjectFile(path, line) {
+  if (state.result && state.result.path === path) { if (line) jumpTo(line); return; }
+  await run('ファイルを解析中…', async () => {
+    const r = await call('openFile', { path, lang: '' }, LIMITS.analyzeTimeoutMs);
+    renderResult(r.result);
+    if (line) jumpTo(line);
+  });
+}
+
+function renderResult(r) {
+  state.result = r;
+  state.hitRow = null;
+  $('file-title').textContent = r.path || '（貼り付けたコード）';
+  $('lang-override').value = r.detection.method === '手動指定' && r.lang !== 'unknown' ? r.lang : '';
+  const d = r.detection;
+  $('det-info').textContent = `言語: ${r.langLabel}（${d.method}${d.confidence === 'low' ? '・不確実' : d.confidence === 'none' ? '・判定不能' : ''}）`;
+  const s = r.stats;
+  $('stats').textContent = `全 ${s.total} 行／説明対象 ${s.meaningful} 行（確 ${s.confirmed}・推 ${s.guess}・不 ${s.unknown}）`;
+  const w = $('warn');
+  w.hidden = !r.warnings.length;
+  w.textContent = r.warnings.join('\n');
+  const rows = $('rows');
+  rows.textContent = '';
+  const frag = document.createDocumentFragment();
+  for (const l of r.lines) {
+    const row = el('div', `row k-${l.kind}${l.kind === 'err' ? ' err' : ''}`);
+    row.id = 'L' + l.n;
+    row.dataset.n = String(l.n);
+    row.appendChild(el('span', 'ln', l.n));
+    row.appendChild(el('pre', 'src', l.text === '' ? ' ' : l.text));
+    const sub = el('div', 'sub');
+    if (l.conf) sub.appendChild(badge(l.conf));
+    sub.appendChild(document.createTextNode(l.sub));
+    row.appendChild(sub);
+    frag.appendChild(row);
+  }
+  rows.appendChild(frag);
+  showView('reader');
+  closePanel();
+  window.scrollTo(0, 0);
+}
+
+function showLineDetail(n) {
+  const r = state.result;
+  const l = r && r.lines[n - 1];
+  if (!l) return;
+  const body = openPanel(`L${l.n} の詳細`);
+  body.appendChild(el('pre', null, l.text));
+  const p = el('p');
+  if (l.conf) p.appendChild(badge(l.conf));
+  p.appendChild(document.createTextNode(l.sub || '（説明なし）'));
+  body.appendChild(p);
+  if (l.conf) body.appendChild(el('p', 'muted small', `確度: ${CONF_LONG[l.conf]}`));
+  if (l.ev && l.ev.length) {
+    body.appendChild(el('h3', null, '根拠'));
+    const ul = el('ul');
+    for (const e of l.ev) ul.appendChild(el('li', null, e));
+    body.appendChild(ul);
+  }
+  if (l.ids && l.ids.length) {
+    body.appendChild(el('h3', null, 'この行の識別子'));
+    const ul = el('ul');
+    for (const name of l.ids) {
+      const li = el('li');
+      li.appendChild(el('strong', null, name));
+      const defs = r.defs.filter((x) => x.name === name);
+      for (const df of defs.slice(0, 3)) {
+        li.appendChild(document.createTextNode(' '));
+        li.appendChild(badge('confirmed'));
+        li.appendChild(linkButton(`${KIND_LABEL[df.kind] || df.kind}の定義 L${df.line}`, () => jumpTo(df.line)));
+      }
+      const decl = (r.decls || []).filter((x) => x.name === name && x.line <= l.n).pop();
+      if (decl) {
+        li.appendChild(document.createTextNode(' '));
+        li.appendChild(badge(decl.conf || 'confirmed'));
+        li.appendChild(linkButton(`宣言 L${decl.line}${decl.type ? '（' + decl.type + '）' : ''}`, () => jumpTo(decl.line)));
+      }
+      const g = explainIdentifier(name);
+      if (g.known) {
+        const d = el('div', 'indent1 small');
+        d.appendChild(badge('guess'));
+        d.appendChild(document.createTextNode(`名前からの推測: ${g.reading}（命名者の意図とは限りません）`));
+        li.appendChild(d);
+      }
+      li.appendChild(document.createTextNode(' '));
+      li.appendChild(linkButton('参照を探す', () => showSearch(name)));
+      ul.appendChild(li);
+    }
+    body.appendChild(ul);
+  }
+}
+
+function showOverview() {
+  const r = state.result;
+  const body = openPanel('全体概要');
+  if (!r) { body.appendChild(el('p', null, 'まだ解析結果がありません。')); return; }
+  const o = r.overview, s = r.stats;
+  body.appendChild(el('p', 'small muted', 'ここに示すのは静的に読み取れた構造だけです。業務上の目的や実行時の経路は分かりません。'));
+  body.appendChild(el('h3', null, '集計'));
+  const c = o.counts || {};
+  body.appendChild(el('p', null, `言語 ${r.langLabel}／全 ${s.total} 行／説明対象 ${s.meaningful} 行（確定 ${s.confirmed}・推測 ${s.guess}・不明 ${s.unknown}）／空行 ${s.blank}・コメント ${s.comment}`));
+  body.appendChild(el('p', null, `クラス等 ${c.class || 0}・関数/メソッド ${c.function || 0}・分岐 ${(c.if || 0) + (c.switch || 0)}・繰り返し ${c.loop || 0}・例外処理 ${c.try || 0}`));
+  const section = (title, items, render, empty) => {
+    body.appendChild(el('h3', null, `${title}（${items.length}）`));
+    if (!items.length) { body.appendChild(el('p', 'muted small', empty)); return; }
+    const ul = el('ul');
+    for (const it of items.slice(0, 150)) { const li = el('li'); render(li, it); ul.appendChild(li); }
+    body.appendChild(ul);
+  };
+  section('構造（定義）', o.structure, (li, d) => {
+    if (d.container) li.className = 'indent1';
+    li.appendChild(el('span', 'tag', KIND_LABEL[d.kind] || d.kind));
+    li.appendChild(linkButton(`${d.container ? d.container + '.' : ''}${d.name}  L${d.line}${d.endLine > d.line ? '–' + d.endLine : ''}`, () => jumpTo(d.line)));
+  }, '定義は見つかりませんでした。');
+  section('処理順（最上位の文を上から）', o.order, (li, x) => {
+    li.appendChild(linkButton(`L${x.line}`, () => jumpTo(x.line)));
+    li.appendChild(document.createTextNode(' ' + x.text));
+  }, '最上位の文はありません。');
+  section('追跡できた呼び出し関係', o.calls, (li, x) => {
+    li.appendChild(document.createTextNode(`${x.from} → ${x.to} `));
+    for (const ln of x.lines.slice(0, 4)) li.appendChild(linkButton(`L${ln}`, () => jumpTo(ln)));
+    if (x.defLine) li.appendChild(linkButton(`定義 L${x.defLine}`, () => jumpTo(x.defLine)));
+  }, 'ファイル内の定義に結び付いた呼び出しはありません。');
+  section('import', o.imports, (li, x) => {
+    li.appendChild(linkButton(`L${x.line}`, () => jumpTo(x.line)));
+    li.appendChild(document.createTextNode(` ${x.module}${x.local && x.local !== x.module ? ' → ' + x.local : ''}`));
+  }, 'import はありません。');
+  section('未解決（動作を断定していない名前）', o.unresolved, (li, x) => {
+    li.appendChild(badge('unknown'));
+    li.appendChild(document.createTextNode(`${x.name}（${x.reason}） `));
+    for (const ln of x.lines.slice(0, 4)) li.appendChild(linkButton(`L${ln}`, () => jumpTo(ln)));
+    li.appendChild(linkButton('検索', () => showSearch(x.name.split('.').pop())));
+  }, '未解決の名前はありません。');
+  if (r.links) {
+    section('ファイル間の対応（プロジェクト内）', r.links, (li, x) => {
+      li.appendChild(badge(x.conf));
+      li.appendChild(document.createTextNode(`${x.name}: ${x.note} `));
+      if (x.file) li.appendChild(linkButton(`開く${x.line ? ' L' + x.line : ''}`, () => openProjectFile(x.file, x.line)));
+    }, 'ファイル間で対応付けできた名前はありません。');
+  }
+  if (r.errors && r.errors.length) {
+    section('構文エラーの範囲', r.errors, (li, x) => li.appendChild(linkButton(`L${x.line}${x.endLine > x.line ? '–' + x.endLine : ''}`, () => jumpTo(x.line))), '');
+  }
+}
+
+function showSearch(initial) {
+  const body = openPanel('検索（端末内のみ）');
+  body.appendChild(el('p', 'small muted', '検索語は端末の外へ送信されません。辞書・このファイル・読み込んだプロジェクトの中だけを探します。'));
+  const input = el('input');
+  input.type = 'search';
+  input.placeholder = '関数名・型名・変数名';
+  input.autocapitalize = 'off';
+  input.spellcheck = false;
+  input.value = initial || '';
+  body.appendChild(input);
+  const out = el('div');
+  body.appendChild(out);
+  let token = 0;
+  const doSearch = async () => {
+    const q = input.value.trim();
+    const mine = ++token;
+    out.textContent = '';
+    if (!q) return;
+    const r = state.result;
+    const head = (t) => out.appendChild(el('h3', null, t));
+    const none = () => out.appendChild(el('p', 'muted small', '該当なし'));
+    if (r) {
+      head('このファイルの

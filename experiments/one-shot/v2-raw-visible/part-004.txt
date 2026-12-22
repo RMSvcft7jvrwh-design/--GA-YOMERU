@@ -1,0 +1,309 @@
+aImports.add(path);
+      E.imports.push({ local, module: path, member: local, line: n.startPosition.row + 1 });
+      if (local !== '*' && !TYPES[local]) E.importNames.set(local, { module: path, member: local, kind: 'class', line: n.startPosition.row + 1 });
+      E.say(n, local === '*' ? `パッケージ ${path.replace(/\.\*$/, '')} の型をまとめて使えるようにする（import）` : `${path} を ${local} という短い名前で使えるようにする（import）`);
+    },
+    class_declaration: 'hClass', interface_declaration: 'hClass', enum_declaration: 'hClass', record_declaration: 'hClass',
+    method_declaration: 'hFunc', constructor_declaration: 'hFunc',
+    field_declaration: 'hVarDecl', local_variable_declaration: 'hVarDecl',
+    expression_statement: 'hExpr',
+    if_statement: 'hIf', for_statement: 'hFor', enhanced_for_statement: 'hForEach', while_statement: 'hWhile', do_statement: 'hDo',
+    return_statement: 'hReturn', break_statement: 'hBreak', continue_statement: 'hContinue', throw_statement: 'hThrow',
+    try_statement: 'hTry', try_with_resources_statement: 'hTry', switch_expression: 'hSwitch', switch_statement: 'hSwitch',
+    enum_constant: (n, E) => E.say(n, `列挙定数 ${F(n, 'name') ? F(n, 'name').text : clip(n.text, 20)}`),
+    explicit_constructor_invocation: (n, E) => E.say(n, `${/^\s*super/.test(n.text) ? '親クラス' : '同じクラスの別'}のコンストラクタを呼び出す（${clip(n.text, 30)}）`),
+    assert_statement: (n, E) => E.say(n, `「${E.cond(named(n)[0])}」が成り立つことを確認する（成り立たなければエラー。assert が有効な場合のみ）`),
+    yield_statement: (n, E) => E.say(n, `switch 式の値として ${E.ex(named(n)[0])} を返す（yield）`),
+    labeled_statement: (n, E) => { for (const c of named(n)) E.walk(c); },
+    synchronized_statement: (n, E) => { E.say(n, `${clip(named(n)[0] ? named(n)[0].text : '', 24)} をロックして、同時に 1 スレッドだけが次を実行できるようにする`); E.walk(F(n, 'body')); },
+  },
+};
+<<<END FILE>>>
+<<<FILE src/core/lang-javascript.js>>>
+// JavaScript の言語別規則（TypeScript の近似解析にも使用）。
+import { F, named, kids, clip } from './explain.js';
+
+const GLOBALS = { console: 'console', Math: 'Math', JSON: 'JSON', Object: 'Object', Array: 'ArrayStatic', Number: 'Number', Promise: 'Promise' };
+const CTORS = { Map: 'Map', Set: 'Set', Array: 'Array', String: 'String' };
+
+export const javascript = {
+  id: 'javascript',
+  label: 'JavaScript',
+  plainKinds: ['function', 'class'],
+  defKinds: { function_declaration: 'function', generator_function_declaration: 'function', class_declaration: 'class', method_definition: 'method' },
+  literalType(n) {
+    if (n.type === 'array') return 'Array';
+    if (n.type === 'string' || n.type === 'template_string') return 'String';
+    return null;
+  },
+  ctorType(name, E) {
+    return CTORS[name] && !E.bound.has(name) ? { owner: CTORS[name], rank: 0, why: '' } : null;
+  },
+  globalType(name) {
+    if (GLOBALS[name]) return { owner: GLOBALS[name], rank: 0, label: `${name} は JavaScript の組み込みオブジェクト（このファイル内で再定義されていない）` };
+    if (name === 'document') return { owner: 'document', rank: 1, label: 'document はブラウザ環境の組み込みと推測（実行環境に依存）' };
+    return null;
+  },
+  handlers: {
+    import_statement: (n, E) => {
+      const srcN = F(n, 'source');
+      const mod = srcN ? srcN.text.replace(/^['"`]|['"`]$/g, '') : '?';
+      const line = n.startPosition.row + 1;
+      const names = [];
+      const add = (local, member, kind) => {
+        names.push(local);
+        E.importNames.set(local, { module: mod, member, kind, line });
+        E.imports.push({ local, module: mod, member, line });
+      };
+      const clause = named(n).find((c) => c.type === 'import_clause');
+      for (const c of named(clause)) {
+        if (c.type === 'identifier') add(c.text, 'default', 'default');
+        else if (c.type === 'namespace_import') { const id = named(c).find((x) => x.type === 'identifier'); if (id) add(id.text, '*', 'namespace'); }
+        else if (c.type === 'named_imports') {
+          for (const s of named(c)) {
+            if (s.type !== 'import_specifier') continue;
+            const nm = F(s, 'name'), al = F(s, 'alias');
+            if (nm) add((al || nm).text, nm.text, 'named');
+          }
+        }
+      }
+      if (!names.length) E.imports.push({ local: '', module: mod, member: '', line });
+      E.say(n, names.length ? `モジュール ${mod} から ${clip(names.join('、'), 40)} を取り込む（import）` : `モジュール ${mod} を読み込む（import。名前は取り込まない）`);
+    },
+    export_statement: (n, E) => {
+      const decl = F(n, 'declaration'), val = F(n, 'value');
+      const row = n.startPosition.row;
+      if (decl) {
+        E.walk(decl);
+        const c = E.caps[row];
+        if (c && c.parts.length) c.parts[0] = `【export: 他のファイルから使えるよう公開】${c.parts[0]}`;
+        else E.sayRow(row, '次の宣言を他のファイルから使えるよう公開する（export）');
+      } else if (val) E.say(n, `${E.ex(val)} をこのモジュールの既定の公開値にする（export default）`);
+      else E.say(n, `${clip(n.text.replace(/^export\s*/, ''), 40)} を他のファイルから使えるよう公開する（export）`);
+    },
+    lexical_declaration: 'hVarDecl', variable_declaration: 'hVarDecl',
+    function_declaration: 'hFunc', generator_function_declaration: 'hFunc', method_definition: 'hFunc',
+    class_declaration: 'hClass',
+    field_definition: (n, E) => {
+      const p = F(n, 'property') || named(n)[0], v = F(n, 'value');
+      E.say(n, `クラスのフィールド ${p ? p.text : '?'} を${v ? ` ${E.ex(v)} で初期化して` : ''}用意する`);
+    },
+    expression_statement: 'hExpr',
+    if_statement: 'hIf', for_statement: 'hFor', for_in_statement: 'hForEach', while_statement: 'hWhile', do_statement: 'hDo',
+    return_statement: 'hReturn', break_statement: 'hBreak', continue_statement: 'hContinue', throw_statement: 'hThrow',
+    try_statement: 'hTry', switch_statement: 'hSwitch',
+    empty_statement: () => {},
+    debugger_statement: (n, E) => E.say(n, 'デバッガが接続されていれば、ここで実行を一時停止する'),
+    labeled_statement: (n, E) => { for (const c of named(n)) E.walk(c); },
+  },
+};
+
+// kids は将来の拡張（修飾子トークンの判定）用に再輸出しておく。
+export const _tokens = (n) => kids(n).map((c) => c.type);
+<<<END FILE>>>
+<<<FILE src/core/lang-python.js>>>
+// Python の言語別規則。
+import { F, named, clip, idents } from './explain.js';
+import { hasOwner } from './dict-api.js';
+
+const LIT = { list: 'list', list_comprehension: 'list', dictionary: 'dict', dictionary_comprehension: 'dict', string: 'str', concatenated_string: 'str', set: 'set', set_comprehension: 'set' };
+const CTORS = { list: 'list', dict: 'dict', set: 'set', str: 'str' };
+
+export const python = {
+  id: 'python',
+  label: 'Python',
+  plainKinds: ['function', 'class'],
+  defKinds: { function_definition: 'function', class_definition: 'class' },
+  literalType(n) {
+    return LIT[n.type] || null;
+  },
+  ctorType(name, E) {
+    return CTORS[name] && !E.bound.has(name) ? { owner: CTORS[name], rank: 0, why: '' } : null;
+  },
+  memberType(root, o, p, E) {
+    if (o.type !== 'identifier') return null;
+    const imp = E.importNames.get(o.text);
+    if (!imp || imp.kind !== 'module' || E.lookup(o.text)) return null;
+    const owner = `${imp.module}.${p.text}`;
+    return hasOwner('python', owner) ? { owner, rank: 0, label: `${root} は L${imp.line} で import したモジュール ${imp.module} の一部` } : null;
+  },
+  handlers: {
+    import_statement: (n, E) => {
+      const line = n.startPosition.row + 1, mods = [];
+      for (const c of named(n)) {
+        let mod = null, local = null;
+        if (c.type === 'dotted_name') { mod = c.text; local = mod.split('.')[0]; if (local !== mod) { E.importNames.set(local, { module: local, kind: 'module', line }); } }
+        else if (c.type === 'aliased_import') { const nm = F(c, 'name'), al = F(c, 'alias'); if (nm && al) { mod = nm.text; local = al.text; } }
+        if (!mod) continue;
+        if (local === mod || c.type === 'aliased_import') E.importNames.set(local, { module: mod, kind: 'module', line });
+        E.imports.push({ local, module: mod, member: '', line });
+        mods.push(local === mod ? mod : `${mod}（${local} という名前で）`);
+      }
+      E.say(n, `モジュール ${clip(mods.join('、'), 50)} を取り込む（import）`);
+    },
+    import_from_statement: (n, E) => {
+      const line = n.startPosition.row + 1;
+      const m = F(n, 'module_name');
+      const mod = m ? m.text : '?';
+      const names = [];
+      for (const c of named(n)) {
+        if (m && c.startIndex === m.startIndex) continue;
+        let member = null, local = null;
+        if (c.type === 'dotted_name') { member = c.text; local = c.text; }
+        else if (c.type === 'aliased_import') { const nm = F(c, 'name'), al = F(c, 'alias'); if (nm && al) { member = nm.text; local = al.text; } }
+        else if (c.type === 'wildcard_import') { names.push('すべての公開名（*）'); E.imports.push({ local: '*', module: mod, member: '*', line }); continue; }
+        if (!member) continue;
+        E.importNames.set(local, { module: mod, member, kind: 'member', line });
+        E.imports.push({ local, module: mod, member, line });
+        names.push(local === member ? member : `${member}（${local} という名前で）`);
+      }
+      E.say(n, `モジュール ${mod} から ${clip(names.join('、'), 50)} を取り込む（import）`);
+    },
+    future_import_statement: (n, E) => E.say(n, `将来の言語機能を有効にする指定（${clip(n.text, 40)}）`),
+    function_definition: 'hFunc',
+    class_definition: 'hClass',
+    decorated_definition: (n, E) => {
+      for (const c of named(n)) {
+        if (c.type !== 'decorator') continue;
+        E.note(1, 'デコレータの効果は定義次第のため推測');
+        E.sayRow(c.startPosition.row, `デコレータ ${clip(c.text, 30)} を下の定義に適用する（定義を包んで機能を加える。具体的な効果はデコレータ次第）`);
+      }
+      E.walk(F(n, 'definition'));
+    },
+    expression_statement: 'hExpr',
+    if_statement: (n, E) => {
+      const c = F(n, 'condition');
+      const main = c && /^__name__\s*==\s*['"]__main__['"]$/.test(c.text.trim());
+      E.hIf(n, false, main ? 'このファイルが直接実行された場合だけ、次を実行する（import されたときは実行しない）' : null);
+    },
+    for_statement: 'hForEach', while_statement: 'hWhile', try_statement: 'hTry',
+    with_statement: (n, E) => {
+      const clause = named(n).find((c) => c.type === 'with_clause');
+      const parts = [];
+      for (const it of named(clause)) {
+        const v = F(it, 'value') || named(it)[0];
+        if (v && v.type === 'as_pattern') {
+          const x = named(v)[0], al = F(v, 'alias');
+          for (const id of idents(al)) E.declVar(id, null, n.startPosition.row + 1, 'var');
+          parts.push(`${E.ex(x)} を ${al ? clip(al.text, 20) : '?'} という名前で使う`);
+        } else if (v) parts.push(`${E.ex(v)} を使う`);
+      }
+      E.say(n, `${parts.join('、') || clip(n.text.split('\n')[0], 40)}。このブロックを抜けるときに後始末（閉じる等）が自動で行われる（with）`);
+      E.walk(F(n, 'body'));
+    },
+    return_statement: 'hReturn', break_statement: 'hBreak', continue_statement: 'hContinue', raise_statement: 'hThrow',
+    pass_statement: (n, E) => E.say(n, '何もしない（文が必要な場所を埋めるための pass）'),
+    assert_statement: (n, E) => E.say(n, `「${E.ex(named(n)[0])}」が成り立つことを確認する（成り立たなければ AssertionError）`),
+    delete_statement: (n, E) => E.say(n, `${clip(n.text.replace(/^del\s+/, ''), 30)} を削除する（del）`),
+    global_statement: (n, E) => E.say(n, `${clip(n.text.replace(/^global\s+/, ''), 30)} を関数の外（モジュール）の変数として扱うと宣言する`),
+    nonlocal_statement: (n, E) => E.say(n, `${clip(n.text.replace(/^nonlocal\s+/, ''), 30)} を外側の関数の変数として扱うと宣言する`),
+    else_clause: (n, E) => {
+      E.sayRow(n.startPosition.row, '繰り返しが break で中断されずに終わった場合に実行する処理（else）', n.endPosition.row);
+      E.walk(F(n, 'body') || named(n)[0]);
+    },
+  },
+};
+<<<END FILE>>>
+<<<FILE src/core/simple.js>>>
+// SQL / HTML / CSS の簡易（行ベース）解析。構文木を使わないため、説明はすべて「推測」扱い。
+const clip = (s, max = 40) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max - 1) + '…' : t; };
+
+const SQL = [
+  [/^SELECT\s+DISTINCT\b\s*(.*)$/i, (m) => `重複を除いて ${clip(m[1]) || '列'} を取り出す（SELECT DISTINCT）`],
+  [/^SELECT\b\s*(.*)$/i, (m) => `${m[1].trim() === '*' ? 'すべての列' : clip(m[1]) || '次に書く列'} を取り出す（SELECT）`],
+  [/^FROM\b\s*(.*)$/i, (m) => `取り出し元の表: ${clip(m[1])}`],
+  [/^WHERE\b\s*(.*)$/i, (m) => `条件 ${clip(m[1])} に合う行だけに絞る`],
+  [/^(AND|OR)\b\s*(.*)$/i, (m) => `${m[1].toUpperCase() === 'AND' ? 'かつ' : 'または'}、条件 ${clip(m[2])}`],
+  [/^(INNER\s+|LEFT\s+(OUTER\s+)?|RIGHT\s+(OUTER\s+)?|FULL\s+(OUTER\s+)?|CROSS\s+)?JOIN\b\s*(.*)$/i, (m) => `表 ${clip(m[5])} を結合する（${(m[1] || 'INNER ').trim().toUpperCase()} JOIN）`],
+  [/^ON\b\s*(.*)$/i, (m) => `結合の条件: ${clip(m[1])}`],
+  [/^GROUP\s+BY\b\s*(.*)$/i, (m) => `${clip(m[1])} が同じ行をまとめる（GROUP BY）`],
+  [/^HAVING\b\s*(.*)$/i, (m) => `まとめた結果を条件 ${clip(m[1])} で絞る`],
+  [/^ORDER\s+BY\b\s*(.*)$/i, (m) => `${clip(m[1])} の順に並べ替える${/\bDESC\b/i.test(m[1]) ? '（DESC: 降順）' : ''}`],
+  [/^LIMIT\b\s*(.*)$/i, (m) => `結果を ${clip(m[1])} 件までに制限する`],
+  [/^INSERT\s+INTO\b\s*(.*)$/i, (m) => `表 ${clip(m[1])} に行を追加する（INSERT）`],
+  [/^VALUES\b\s*(.*)$/i, (m) => `追加する値: ${clip(m[1])}`],
+  [/^UPDATE\b\s*(.*)$/i, (m) => `表 ${clip(m[1])} の行を更新する（UPDATE）`],
+  [/^SET\b\s*(.*)$/i, (m) => `列の値を設定する: ${clip(m[1])}`],
+  [/^DELETE\s+FROM\b\s*(.*)$/i, (m) => `表 ${clip(m[1])} から行を削除する（DELETE。WHERE がなければ全行）`],
+  [/^CREATE\s+TABLE\b\s*(IF\s+NOT\s+EXISTS\s+)?(.*)$/i, (m) => `表 ${clip(m[2].replace(/\(.*$/, ''))} を作成する（CREATE TABLE）`],
+  [/^CREATE\s+(UNIQUE\s+)?INDEX\b\s*(.*)$/i, (m) => `索引 ${clip(m[2])} を作成する`],
+  [/^CREATE\s+VIEW\b\s*(.*)$/i, (m) => `ビュー ${clip(m[1])} を作成する`],
+  [/^ALTER\s+TABLE\b\s*(.*)$/i, (m) => `表 ${clip(m[1])} の定義を変更する（ALTER TABLE）`],
+  [/^DROP\s+TABLE\b\s*(.*)$/i, (m) => `表 ${clip(m[1])} を削除する（DROP TABLE）`],
+  [/^(BEGIN|START\s+TRANSACTION)\b/i, () => 'トランザクション（一連の変更のまとまり）を開始する'],
+  [/^COMMIT\b/i, () => 'トランザクションの変更を確定する'],
+  [/^ROLLBACK\b/i, () => 'トランザクションの変更を取り消す'],
+  [/^UNION(\s+ALL)?\b/i, (m) => `上下の検索結果を縦につなげる（UNION${m[1] ? ' ALL: 重複も残す' : ': 重複は除く'}）`],
+  [/^PRIMARY\s+KEY\b\s*(.*)$/i, (m) => `主キー（行を一意に決める列）: ${clip(m[1])}`],
+  [/^FOREIGN\s+KEY\b\s*(.*)$/i, (m) => `外部キー（他の表を参照する列）: ${clip(m[1])}`],
+  [/^([A-Za-z_]\w*)\s+(INT|INTEGER|BIGINT|SMALLINT|VARCHAR|CHAR|TEXT|DATE|DATETIME|TIMESTAMP|BOOLEAN|DECIMAL|NUMERIC|FLOAT|DOUBLE|REAL)\b(.*)$/i, (m) => `列 ${m[1]}（型 ${m[2].toUpperCase()}${/NOT\s+NULL/i.test(m[3]) ? '、空不可' : ''}${/PRIMARY\s+KEY/i.test(m[3]) ? '、主キー' : ''}）の定義`],
+];
+
+const TAGS = {
+  html: '文書全体', head: '文書の設定情報', body: '画面に表示する本体', title: 'ページの題名', meta: '文書の付加情報', link: '外部資源との関連付け',
+  script: 'スクリプト', style: 'スタイル定義', div: '汎用のまとまり', span: '汎用の文中範囲', p: '段落', a: 'リンク', img: '画像', ul: '箇条書き',
+  ol: '番号付きリスト', li: 'リスト項目', table: '表', tr: '表の行', td: '表のセル', th: '表の見出しセル', form: '入力フォーム', input: '入力欄',
+  button: 'ボタン', label: '入力欄の見出し', select: '選択肢の入力', option: '選択肢', textarea: '複数行の入力欄', h1: '見出し 1', h2: '見出し 2',
+  h3: '見出し 3', h4: '見出し 4', header: 'ヘッダー領域', footer: 'フッター領域', nav: 'ナビゲーション', main: '主要な内容', section: '章・節',
+  article: '独立した記事', br: '改行', hr: '区切り線', strong: '強い強調', em: '強調', pre: '整形済みテキスト', code: 'コード片',
+};
+
+const PROPS = {
+  color: '文字色', background: '背景', 'background-color': '背景色', 'font-size': '文字の大きさ', 'font-family': '書体', 'font-weight': '文字の太さ',
+  margin: '外側の余白', padding: '内側の余白', border: '枠線', width: '幅', height: '高さ', display: '表示方法', position: '配置方法',
+  top: '上からの位置', left: '左からの位置', right: '右からの位置', bottom: '下からの位置', 'text-align': '文字の横位置', 'line-height': '行の高さ',
+  'border-radius': '角の丸み', overflow: 'はみ出しの扱い', opacity: '不透明度', 'z-index': '重なり順', flex: '伸縮の割合', gap: '要素間のすき間',
+  'justify-content': '主軸方向の並べ方', 'align-items': '交差軸方向の揃え方', cursor: 'マウスカーソルの形', 'box-sizing': '大きさの計算方法',
+  'max-width': '最大幅', 'min-width': '最小幅', 'max-height': '最大の高さ', 'min-height': '最小の高さ', 'text-decoration': '文字の装飾', transition: '変化のアニメーション',
+};
+
+function sqlLine(t) {
+  if (/^--/.test(t)) return { kind: 'comment', sub: 'コメント（実行されない）' };
+  for (const [re, fn] of SQL) { const m = re.exec(t.replace(/;\s*$/, '')); if (m) return { kind: 'stmt', sub: fn(m), conf: 'guess' }; }
+  return null;
+}
+
+function htmlLine(t) {
+  if (/^<!--/.test(t)) return { kind: 'comment', sub: 'コメント（画面には表示されない）' };
+  if (/^<!DOCTYPE/i.test(t)) return { kind: 'stmt', sub: 'この文書が HTML であることの宣言', conf: 'guess' };
+  let m = /^<\/([A-Za-z][\w-]*)\s*>/.exec(t);
+  if (m) return { kind: 'stmt', sub: `${m[1]} 要素${TAGS[m[1].toLowerCase()] ? '（' + TAGS[m[1].toLowerCase()] + '）' : ''}の終わり`, conf: 'guess' };
+  m = /^<([A-Za-z][\w-]*)([^>]*)>?/.exec(t);
+  if (m) {
+    const tag = m[1].toLowerCase(), attrs = [];
+    const re = /([\w:-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g;
+    let a;
+    while ((a = re.exec(m[2])) && attrs.length < 4) attrs.push(`${a[1]}=${clip(a[2], 20)}`);
+    const known = TAGS[tag];
+    return { kind: 'stmt', sub: `${m[1]} 要素${known ? '（' + known + '）' : '（意味は辞書未収録）'}${attrs.length ? '。属性: ' + attrs.join('、') : ''}`, conf: known ? 'guess' : 'unknown' };
+  }
+  return { kind: 'stmt', sub: `表示される文字: ${clip(t, 40)}`, conf: 'guess' };
+}
+
+function cssLine(t, st) {
+  if (st.comment || /^\/\*/.test(t)) { st.comment = !/\*\//.test(t); return { kind: 'comment', sub: 'コメント（適用されない）' }; }
+  if (/^\}/.test(t)) return { kind: 'close', sub: '指定のまとまりの終わり' };
+  let m = /^@media\b(.*)\{?$/.exec(t);
+  if (m) return { kind: 'stmt', sub: `画面の条件 ${clip(m[1].replace(/\{$/, ''))} に合うときだけ適用する指定の開始`, conf: 'guess' };
+  m = /^@([\w-]+)\b(.*)$/.exec(t);
+  if (m) return { kind: 'stmt', sub: `@${m[1]} 規則（${clip(m[2].replace(/[{;]$/, ''), 30)}）`, conf: 'unknown' };
+  m = /^([^{}:;]+(?::[\w-]+(\([^)]*\))?)*)\s*\{\s*$/.exec(t) || /^([^{};]+)\{\s*$/.exec(t);
+  if (m) return { kind: 'stmt', sub: `セレクタ ${clip(m[1])} に当てはまる要素への指定の開始`, conf: 'guess' };
+  m = /^([\w-]+)\s*:\s*([^;]+);?\s*$/.exec(t);
+  if (m) {
+    const p = PROPS[m[1].toLowerCase()];
+    return { kind: 'stmt', sub: p ? `${p}（${m[1]}）を ${clip(m[2], 30)} にする` : `プロパティ ${m[1]} を ${clip(m[2], 30)} にする（意味は辞書未収録）`, conf: p ? 'guess' : 'unknown' };
+  }
+  return null;
+}
+
+export function analyzeSimple(lang, lines) {
+  const out = [], structure = [], st = { comment: false };
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i], t = text.trim();
+    let r;
+    if (!t) r = { kind: 'blank', sub: '' };
+    else if (/^[)\]};,]+$/.test(t) && lang !== 'css') r = { kind: 'close', sub: '（閉じ括弧）' };
+    else r = lang === 'sql' ? sqlLine(t) : lang === 'html' ? htmlLine(t) : cssLine(t, st);
+    if (!r) r = { kind: 'other', sub: '（この行の説明は未対応）', conf: 'unknown' };
+    const conf = r.kind === 'stm

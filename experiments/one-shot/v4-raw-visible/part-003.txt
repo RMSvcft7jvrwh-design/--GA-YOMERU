@@ -1,0 +1,366 @@
+xpression_statement') return this.stmtText(named(n)[0]);
+    return this.stmtText(n);
+  }
+  hExpr(n) {
+    const c = named(n)[0];
+    if (c && this.spec.handlers[c.type]) { this.walk(c); return; }
+    this.say(n, this.stmtText(c));
+  }
+  hIf(n, elif, custom) {
+    this.count('if');
+    const cq = F(n, 'consequence');
+    const txt = custom || `${elif ? 'そうでなく、もし' : 'もし'}「${this.cond(F(n, 'condition'))}」なら、次を実行する`;
+    this.sayRow(n.startPosition.row, txt, (cq || n).endPosition.row);
+    this.walk(cq);
+    for (const a of kids(n)) {
+      if (a.type === 'elif_clause') {
+        this.sayRow(a.startPosition.row, `そうでなく、もし「${this.cond(F(a, 'condition'))}」なら、次を実行する`, a.endPosition.row);
+        this.walk(F(a, 'consequence'));
+      } else if (a.type === 'else_clause') this.elseOf(a.startPosition.row, F(a, 'body') || named(a)[0], n);
+    }
+    const alt = F(n, 'alternative');
+    if (alt && alt.type !== 'else_clause' && alt.type !== 'elif_clause') {
+      const tok = kids(n).find((k) => k.type === 'else');
+      this.elseOf((tok || alt).startPosition.row, alt, n);
+    }
+  }
+  elseOf(row, inner, n) {
+    if (inner && inner.type === 'if_statement') { this.hIf(inner, true); return; }
+    this.sayRow(row, `そうでなければ（L${n.startPosition.row + 1} の条件が成り立たない場合）、次を実行する`, inner ? inner.endPosition.row : row);
+    this.walk(inner);
+  }
+  hFor(n) {
+    const init = F(n, 'init') || F(n, 'initializer'), c = F(n, 'condition'), u = F(n, 'update') || F(n, 'increment');
+    const it = this.inline(init);
+    const hasC = c && c.type !== 'empty_statement';
+    const ct = hasC ? this.cond(c) : '';
+    const ut = u ? this.inline(u) : '';
+    this.count('loop');
+    this.say(n, `繰り返し（for）: ${it ? `最初に「${it}」。` : ''}${hasC ? `「${ct}」が成り立つ間くり返す` : '終了条件なしでくり返す'}${ut ? `。各回の終わりに「${ut}」` : ''}`);
+    this.walk(F(n, 'body'));
+  }
+  hForEach(n) {
+    const left = F(n, 'left') || F(n, 'name'), right = F(n, 'right') || F(n, 'value');
+    const isIn = this.spec.id === 'javascript' && F(n, 'operator') && F(n, 'operator').text === 'in';
+    const r = this.ex(right);
+    const line = n.startPosition.row + 1;
+    for (const id of left && left.type === 'identifier' ? [left.text] : idents(left)) this.declVar(id, null, line, 'var');
+    this.count('loop');
+    const lt = left ? clip(left.text, 24) : '?';
+    this.say(n, isIn ? `${r} のキー（プロパティ名）を 1 つずつ ${lt} に取り出して繰り返す` : `${r} の要素を先頭から 1 つずつ ${lt} に取り出して繰り返す`);
+    this.walk(F(n, 'body'));
+    const alt = F(n, 'alternative');
+    if (alt) this.walk(alt);
+  }
+  hWhile(n) {
+    this.count('loop');
+    this.say(n, `「${this.cond(F(n, 'condition'))}」が成り立つ間、次をくり返す`);
+    this.walk(F(n, 'body'));
+    const alt = F(n, 'alternative');
+    if (alt) this.walk(alt);
+  }
+  hDo(n) {
+    this.count('loop');
+    const c = F(n, 'condition');
+    const ct = this.cond(c);
+    this.say(n, `まず 1 回実行し、その後は「${ct}」が成り立つ間くり返す（do-while）`);
+    this.walk(F(n, 'body'));
+    if (c && c.startPosition.row !== n.startPosition.row && !this.caps[c.startPosition.row]) this.sayRow(c.startPosition.row, `「${ct}」が成り立てば L${n.startPosition.row + 1} に戻ってくり返す`);
+  }
+  hReturn(n) {
+    const v = named(n)[0];
+    this.say(n, v ? `${this.ex(v)} を呼び出し元に返して、この関数の処理を終える` : 'この関数の処理を終えて呼び出し元に戻る（戻り値なし）');
+  }
+  hBreak(n) { this.say(n, '今の繰り返し（または switch）をここで抜ける'); }
+  hContinue(n) { this.say(n, '今の回の残りを飛ばして、繰り返しの次の回へ進む'); }
+  hThrow(n) {
+    const v = named(n)[0];
+    this.say(n, v ? `例外 ${this.ex(v)} を投げる（ここで処理を中断し、呼び出し元の例外処理へ移る）` : '捕まえている例外をそのまま投げ直す');
+  }
+  hTry(n) {
+    this.count('try');
+    const res = F(n, 'resources');
+    const body = F(n, 'body');
+    this.sayRow(n.startPosition.row, res ? `リソース ${clip(res.text, 40)} を用意して次を試す（終了時に自動で閉じる。例外が起きたら catch へ）` : '次の処理を試す（例外が起きたら下の catch / except の処理へ移る）', (body || n).endPosition.row);
+    this.walk(body);
+    for (const c of kids(n)) {
+      if (c.type === 'catch_clause') {
+        const p = F(c, 'parameter') || named(c).find((x) => x.type === 'catch_formal_parameter');
+        const pn = p ? (F(p, 'name') ? F(p, 'name').text : firstIdent(p)) : null;
+        this.sayRow(c.startPosition.row, `上の処理で例外が起きた場合の処理${p ? `（例外を ${clip(p.text, 30)} として受け取る）` : ''}`, c.endPosition.row);
+        this.scopes.push(new Map());
+        if (pn) this.declVar(pn, null, c.startPosition.row + 1, 'param');
+        this.walk(F(c, 'body') || named(c).find((x) => BLOCKS.has(x.type)));
+        this.scopes.pop();
+      } else if (c.type === 'except_clause') {
+        const hdr = clip((c.text.split('\n')[0] || '').replace(/^except\s*/, '').replace(/:\s*(#.*)?$/, ''), 40);
+        this.sayRow(c.startPosition.row, hdr ? `上の処理で例外 ${hdr} が起きた場合の処理` : '上の処理でどの例外が起きた場合にも行う処理', c.endPosition.row);
+        for (const b of named(c)) if (b.type === 'block') this.walk(b);
+      } else if (c.type === 'finally_clause') {
+        this.sayRow(c.startPosition.row, '例外の有無にかかわらず、最後に必ず実行する処理（finally）', c.endPosition.row);
+        for (const b of named(c)) this.walk(b);
+      } else if (c.type === 'else_clause') {
+        this.sayRow(c.startPosition.row, '例外が起きなかった場合に実行する処理（else）', c.endPosition.row);
+        this.walk(F(c, 'body') || named(c)[0]);
+      }
+    }
+  }
+  hSwitch(n) {
+    this.count('switch');
+    const v = F(n, 'value') || F(n, 'condition');
+    this.say(n, `${this.cond(v)} の値によって処理を分ける（switch）`);
+    for (const c of named(F(n, 'body'))) {
+      let label, rest;
+      if (c.type === 'switch_case') { const val = F(c, 'value'); label = `値が ${this.ex(val)} の場合`; rest = named(c).filter((x) => !val || x.startIndex !== val.startIndex); }
+      else if (c.type === 'switch_default') { label = 'どの場合にも当てはまらないとき（default）'; rest = named(c); }
+      else if (c.type === 'switch_block_statement_group' || c.type === 'switch_rule') {
+        const labs = named(c).filter((x) => x.type === 'switch_label');
+        const lt = labs.map((x) => x.text).join(' ');
+        label = /\bdefault\b/.test(lt) ? 'どの場合にも当てはまらないとき（default）' : `値が ${clip(lt.replace(/\bcase\b/g, '').replace(/[:>\-\s]+$/, ''), 30)} の場合`;
+        rest = named(c).filter((x) => x.type !== 'switch_label');
+      } else { this.walk(c); continue; }
+      this.sayRow(c.startPosition.row, label);
+      for (const s of rest) this.walk(s);
+    }
+  }
+
+  // ---- 後段: オブジェクトの項目行・メソッドチェーンの継続行（スコープ外なので推測以下）----
+  latePass() {
+    this.late = true;
+    for (const p of this.pairs) {
+      const row = p.startPosition.row;
+      if (this.caps[row] || row >= this.lineCount) continue;
+      const k = F(p, 'key'), v = F(p, 'value');
+      if (!k || !v) continue;
+      this.cur = { rank: 0, ev: [] };
+      const vt = FUNCS.has(v.type) ? '関数' : this.ex(v);
+      this.note(1, '周囲の文脈（スコープ）を使わずに解釈したため推測');
+      this.sayRow(row, `項目 ${clip(k.text, 24)} に ${vt} を設定する`, v.endPosition.row);
+    }
+    for (const { n, prop } of this.chains) {
+      const row = prop.startPosition.row;
+      if (this.caps[row] || row >= this.lineCount) continue;
+      this.cur = { rank: 0, ev: [] };
+      const args = named(F(n, 'arguments')).map((a) => this.ex(a, 2));
+      const cs = candidatesByName(this.spec.id, prop.text);
+      this.note(cs.length ? 1 : 2, '直前の結果の型が未解決');
+      for (const c of cs.slice(0, 3)) this.note(1, `候補（推測）: ${apiLabel(c)} — ${fill(c.desc, '直前の結果', args)}`);
+      this.sayRow(row, `続けて、直前の結果の ${prop.text} メソッドを${args.length ? `引数 ${args.join('、')} で` : ''}呼び出す${cs.length ? `（候補: ${fill(cs[0].desc, '直前の結果', args)}。型未解決のため推測）` : '（型が未解決のため具体的な動作は不明）'}`);
+    }
+    this.late = false;
+  }
+
+  // ---- 行の後処理: すべての行に必ず 1 つの字幕エントリを対応させる ----
+  finishLines(lines) {
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const text = lines[i], cap = this.caps[i];
+      const ids = this.idRows[i] ? Array.from(this.idRows[i]).slice(0, 20) : [];
+      let kind, sub, conf = null, ev = [];
+      if (cap) { kind = 'stmt'; sub = cap.parts.join(' ／ '); conf = CONF[cap.rank]; ev = cap.ev; }
+      else if (!text.trim()) { kind = 'blank'; sub = ''; }
+      else if (this.commentRows.has(i)) { kind = 'comment'; sub = 'コメント（人が読むための説明。実行されない）'; }
+      else if (this.errRows.has(i)) { kind = 'err'; sub = '構文エラーの範囲のため、この行は解析できません'; conf = 'unknown'; ev = ['構文解析器がこの範囲を解釈できなかった']; }
+      else if (/^[\s)\]};,]*$/.test(text)) { kind = 'close'; sub = this.closeOf[i] !== undefined ? `↑ L${this.closeOf[i] + 1} から始まるまとまりの終わり` : '（閉じ括弧）'; }
+      else if (this.contOf[i] !== undefined) { kind = 'cont'; sub = `↑ L${this.contOf[i] + 1} の続き`; }
+      else { kind = 'other'; sub = '（この行の説明は未対応）'; conf = 'unknown'; ev = ['対応する説明規則がない']; }
+      // refs: この行で確定できた「名前 → 定義行」。amb: この行で呼び出し先を断定しなかった名前。
+      out.push({ n: i + 1, text, sub, conf, kind, ev, ids, refs: this.rowRefs[i] || null, amb: this.rowAmb[i] ? Array.from(this.rowAmb[i]) : [] });
+    }
+    return out;
+  }
+}
+<<<END FILE>>>
+<<<FILE src/app.js>>>
+// メインスレッドの UI。DOM はすべて createElement と textContent で構築し、入力をマークアップとして解釈しない。
+// 入力・解析結果・設定は変数（メモリ）にしか置かず、永続ストレージは使わない。
+import { LIMITS } from './core/limits.js';
+import { LANG_LABELS } from './core/detect.js';
+import { searchApi } from './core/dict-api.js';
+import { explainIdentifier, searchWords } from './core/identifiers.js';
+
+const $ = (id) => document.getElementById(id);
+const CONF_LABEL = { confirmed: '確', guess: '推', unknown: '不' };
+const CONF_LONG = { confirmed: '確定（構文または解決済みの定義・辞書に根拠あり）', guess: '推測（不完全な文脈に基づく候補）', unknown: '不明（情報不足・未対応）' };
+const KIND_LABEL = { class: 'クラス', interface: 'インターフェース', enum: '列挙型', function: '関数', method: 'メソッド', constructor: 'コンストラクタ', block: 'まとまり' };
+
+const state = { worker: null, seq: 0, pending: new Map(), result: null, project: null, hitRow: null };
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
+}
+function badge(conf) {
+  return el('span', `badge c-${conf}`, CONF_LABEL[conf] || '?');
+}
+function setStatus(text, cls) {
+  const s = $('status');
+  s.textContent = text || '';
+  s.className = 'status' + (cls ? ' ' + cls : '');
+}
+function setBusy(text) {
+  $('busy').hidden = !text;
+  if (text) $('busy-text').textContent = text;
+}
+
+// ---- ワーカー ----
+function startWorker() {
+  const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = (ev) => {
+    const m = ev.data || {};
+    if (m.progress) { if (!$('busy').hidden) $('busy-text').textContent = m.progress; return; }
+    const p = state.pending.get(m.id);
+    if (!p) return;
+    state.pending.delete(m.id);
+    clearTimeout(p.timer);
+    if (m.ok) p.resolve(m.result); else p.reject(new Error(m.error || '失敗しました'));
+  };
+  w.onerror = () => resetWorker('解析処理でエラーが発生したため中断しました（このブラウザが未対応の可能性があります）');
+  state.worker = w;
+}
+function resetWorker(reason) {
+  if (state.worker) state.worker.terminate();
+  state.worker = null;
+  for (const p of state.pending.values()) { clearTimeout(p.timer); p.reject(new Error(reason)); }
+  state.pending.clear();
+  state.project = null;
+}
+function call(cmd, payload, timeoutMs, transfer) {
+  if (!state.worker) startWorker();
+  const id = ++state.seq;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (state.pending.has(id)) resetWorker(`時間制限（${Math.round(timeoutMs / 1000)} 秒）を超えたため中断しました。入力を小さくして試してください`);
+    }, timeoutMs);
+    state.pending.set(id, { resolve, reject, timer });
+    state.worker.postMessage({ id, cmd, ...payload }, transfer || []);
+  });
+}
+async function run(label, fn) {
+  setBusy(label);
+  setStatus('');
+  try {
+    await fn();
+  } catch (err) {
+    setStatus(err && err.message ? err.message : '失敗しました', 'err');
+  } finally {
+    setBusy('');
+  }
+}
+
+// ---- 表示 ----
+function showView(name) {
+  $('view-input').hidden = name !== 'input';
+  $('view-reader').hidden = name !== 'reader';
+}
+function closePanel() { $('panel').hidden = true; $('panel-body').textContent = ''; }
+function openPanel(title) {
+  $('panel-title').textContent = title;
+  const body = $('panel-body');
+  body.textContent = '';
+  $('panel').hidden = false;
+  return body;
+}
+function linkButton(text, fn) {
+  const b = el('button', 'link', text);
+  b.type = 'button';
+  b.addEventListener('click', fn);
+  return b;
+}
+function jumpTo(line) {
+  showView('reader');
+  const row = document.getElementById('L' + line);
+  if (!row) return;
+  if (state.hitRow) state.hitRow.classList.remove('hit');
+  row.classList.add('hit');
+  state.hitRow = row;
+  row.scrollIntoView({ block: 'center' });
+}
+async function openProjectFile(path, line) {
+  if (state.result && state.result.path === path) { if (line) jumpTo(line); return; }
+  await run('ファイルを解析中…', async () => {
+    const r = await call('openFile', { path, lang: '' }, LIMITS.analyzeTimeoutMs);
+    renderResult(r.result);
+    if (line) jumpTo(line);
+  });
+}
+
+function renderResult(r) {
+  state.result = r;
+  state.hitRow = null;
+  $('file-title').textContent = r.path || '（貼り付けたコード）';
+  $('lang-override').value = r.detection.method === '手動指定' && r.lang !== 'unknown' ? r.lang : '';
+  const d = r.detection;
+  $('det-info').textContent = `言語: ${r.langLabel}（${d.method}${d.confidence === 'low' ? '・不確実' : d.confidence === 'none' ? '・判定不能' : ''}）`;
+  const s = r.stats;
+  $('stats').textContent = `全 ${s.total} 行／説明対象 ${s.meaningful} 行（確 ${s.confirmed}・推 ${s.guess}・不 ${s.unknown}）`;
+  const w = $('warn');
+  w.hidden = !r.warnings.length;
+  w.textContent = r.warnings.join('\n');
+  const rows = $('rows');
+  rows.textContent = '';
+  const frag = document.createDocumentFragment();
+  for (const l of r.lines) {
+    const row = el('div', `row k-${l.kind}${l.kind === 'err' ? ' err' : ''}`);
+    row.id = 'L' + l.n;
+    row.dataset.n = String(l.n);
+    row.appendChild(el('span', 'ln', l.n));
+    row.appendChild(el('pre', 'src', l.text === '' ? ' ' : l.text));
+    const sub = el('div', 'sub');
+    if (l.conf) sub.appendChild(badge(l.conf));
+    sub.appendChild(document.createTextNode(l.sub));
+    row.appendChild(sub);
+    frag.appendChild(row);
+  }
+  rows.appendChild(frag);
+  showView('reader');
+  closePanel();
+  window.scrollTo(0, 0);
+}
+
+function showLineDetail(n) {
+  const r = state.result;
+  const l = r && r.lines[n - 1];
+  if (!l) return;
+  const body = openPanel(`L${l.n} の詳細`);
+  body.appendChild(el('pre', null, l.text));
+  const p = el('p');
+  if (l.conf) p.appendChild(badge(l.conf));
+  p.appendChild(document.createTextNode(l.sub || '（説明なし）'));
+  body.appendChild(p);
+  if (l.conf) body.appendChild(el('p', 'muted small', `確度: ${CONF_LONG[l.conf]}`));
+  if (l.ev && l.ev.length) {
+    body.appendChild(el('h3', null, '根拠'));
+    const ul = el('ul');
+    for (const e of l.ev) ul.appendChild(el('li', null, e));
+    body.appendChild(ul);
+  }
+  if (l.ids && l.ids.length) {
+    body.appendChild(el('h3', null, 'この行の識別子'));
+    const refs = l.refs || {};
+    const amb = l.amb || [];
+    const ul = el('ul');
+    for (const name of l.ids) {
+      const li = el('li');
+      li.appendChild(el('strong', null, name));
+      const defs = (r.defs || []).filter((x) => x.name === name);
+      const resolved = Object.prototype.hasOwnProperty.call(refs, name) ? refs[name] : null;
+      // この行で解決できた定義を先頭に。それ以外の同名定義は「候補」として推測扱いにする。
+      const ordered = defs.slice().sort((a, b) => (a.line === resolved ? -1 : b.line === resolved ? 1 : 0));
+      for (const df of ordered.slice(0, 4)) {
+        li.appendChild(document.createTextNode(' '));
+        const kl = KIND_LABEL[df.kind] || df.kind;
+        if (df.line === l.n) {
+          li.appendChild(badge('confirmed'));
+          li.appendChild(linkButton(`${kl}の定義（この行）`, () => jumpTo(df.line)));
+        } else if (resolved !== null ? df.line === resolved : defs.length === 1 && !amb.includes(name)) {
+          li.appendChild(badge('confirmed'));
+          li.appendChild(linkButton(`${kl}の定義 L${df.line}`, () => jumpTo(df.line)));
+        } else {
+          li.appendChild(badge('guess'));
+          li.appendChild(linkButton(`同名の${kl}定義 L${df.line}（この行の参照先とは限らない）`, () => jumpTo(df.line)));
+        }
+      }
+      const decl = (r.decls || []).filter((x) => x.name === name && x.line <= l.n

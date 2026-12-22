@@ -1,0 +1,267 @@
+<<<BEGIN PROJECT>>>
+<<<FILE README-v4.md>>>
+# v4 修正ノート（偽の「確定」束縛の修正）
+
+**作成時点でビルド・テストは実行していません。** 期待値は机上で追ったもので、未検証です。
+
+## 変更したファイル
+
+- `src/core/explain.js`: 呼び出し先の解決をスコープと再束縛を考慮する方式に変更。
+- `src/app.js`: 行詳細の「定義」リンクを、その行で解決できた定義だけ「確」にする。
+- `tests/parse.test.mjs`: 既存テストはそのまま、回帰テストを 5 件追加。
+- `README-v4.md`: このノート。
+
+## 期待される動作
+
+- **JavaScript / Python のスコープ**: 関数名の定義に「定義されたスコープ」を記録し、呼び出し位置から見える最も内側の定義に結び付けます。
+  - 報告例 1 では L4 の `repeat()` は L3 の内側の定義、L6 は L1 の定義になります。
+  - JavaScript はブロック（`{}`、`for`、`catch`）内の `let` / `const` / 関数宣言も区別します。
+- **再束縛があれば断定しない**: 同名の代入、変数宣言、引数、import、for の変数、`global` / `nonlocal` 宣言、同じスコープ内の重複定義が、呼び出しから見える位置にある場合は「不明」にします。
+  - 報告例 2 の `f = None` の後の `f()` は L1 の定義を主張せず、概要の呼び出し関係にも載せません。未解決一覧に載ります。
+  - JavaScript の代入式（宣言でない `name = ...`）は、どの束縛を書き換えるか追跡しないため、その名前の呼び出しはすべて断定しません。
+- **Java**: レシーバなしの呼び出しは、自クラスまたは外側のクラスにある定義だけを確定にします。
+  - オーバーロードは引数の数で 1 つに絞れた場合だけ確定、絞れなければ推測です。
+  - 別クラスにしかない同名メソッドは推測（継承関係は未確認）にし、定義行へのリンクは付けません。
+- **概要の呼び出し関係**: 入れ子の定義への呼び出しは `repeat（L3）` のように定義行つきの名前で区別します。
+- **行詳細**: 同名の定義が複数ある場合や断定を避けた場合、定義リンクは「推」の候補として表示します。
+
+## 残る限界
+
+- 断定を避ける方向に倒しているため、実際には問題のない再代入（定義より前の代入など）でも「不明」になります。
+- Python の内包表記の変数、`del`、条件付き定義、JavaScript の `with` や非 strict モードでの細かな巻き上げは扱いません。
+- 変数の型はこれまでどおり関数単位のスコープで追跡します。
+- `collections.Counter` などの辞書未収録 API と、内包表記の中身の説明は今回の対象外です（従来どおり未収録・概略表示）。
+<<<END FILE>>>
+<<<FILE src/core/explain.js>>>
+// 共通エンジン: 構文木から行字幕を作る。式の日本語化、スコープ、呼び出し解決、確度（確定/推測/不明）を扱う。
+// 入力コードは一切実行しない。構文木のノード種別とテキストだけを読む。
+import { lookupApi, candidatesByName, fill, apiLabel } from './dict-api.js';
+
+export const CONF = ['confirmed', 'guess', 'unknown'];
+export const F = (n, name) => (n ? n.childForFieldName(name) : null);
+export const kids = (n) => (n ? n.children.filter(Boolean) : []);
+const COMMENT = new Set(['comment', 'line_comment', 'block_comment']);
+export const named = (n) => (n ? n.namedChildren.filter((c) => c && !COMMENT.has(c.type)) : []);
+const flag = (n, k) => (typeof n[k] === 'function' ? n[k]() : !!n[k]);
+export const hasErr = (n) => flag(n, 'hasError');
+export const clip = (s, max = 40) => {
+  const t = String(s).replace(/\s+/g, ' ').trim();
+  return t.length > max ? t.slice(0, max - 1) + '…' : t;
+};
+
+const IDENT = new Set(['identifier', 'type_identifier', 'property_identifier', 'shorthand_property_identifier', 'shorthand_property_identifier_pattern', 'field_identifier']);
+const MEMBER = new Set(['member_expression', 'field_access', 'attribute']);
+const SUBSCRIPT = new Set(['subscript_expression', 'array_access', 'subscript']);
+const CALLS = new Set(['call_expression', 'call', 'method_invocation']);
+const NEW = new Set(['new_expression', 'object_creation_expression']);
+const FUNCS = new Set(['arrow_function', 'function_expression', 'function', 'generator_function', 'lambda_expression', 'method_definition']);
+const BLOCKS = new Set(['statement_block', 'block', 'constructor_body']);
+const CLASSK = ['class', 'interface', 'enum'];
+const STR = new Set(['string', 'string_literal', 'template_string', 'concatenated_string', 'character_literal']);
+const COLL = { array: '配列', list: 'リスト', tuple: 'タプル', set: '集合', array_initializer: '配列' };
+// 名前のスコープを作る節（関数・クラス）。JavaScript ではブロックも別に扱う。
+const FNSCOPE = new Set(['function_declaration', 'generator_function_declaration', 'function_expression', 'function', 'generator_function', 'arrow_function',
+  'method_definition', 'function_definition', 'lambda', 'method_declaration', 'constructor_declaration', 'lambda_expression', 'class_declaration', 'class_definition', 'class']);
+const JSBLOCK = new Set(['statement_block', 'for_statement', 'for_in_statement', 'catch_clause', 'switch_statement']);
+const parentOf = (n) => { try { return n.parent || null; } catch { return null; } };
+
+export function idents(n, out = [], depth = 0) {
+  if (!n || depth > 6) return out;
+  if (n.type === 'identifier' || n.type === 'shorthand_property_identifier_pattern') { out.push(n.text); return out; }
+  for (const c of named(n)) idents(c, out, depth + 1);
+  return out;
+}
+function firstIdent(n) { const l = idents(n); return l.length ? l[0] : null; }
+
+export class Engine {
+  constructor(spec, text, root, lineCount) {
+    this.spec = spec; this.text = text; this.root = root; this.lineCount = lineCount;
+    this.caps = new Array(lineCount); this.contOf = new Array(lineCount); this.closeOf = new Array(lineCount);
+    this.scopes = [new Map()]; this.fnStack = []; this.classStack = [];
+    this.defs = []; this.defsByName = new Map();
+    this.calls = []; this.imports = []; this.importNames = new Map(); this.unresolved = []; this.order = [];
+    this.declLog = []; this.memberTypes = new Map(); this.javaImports = new Set();
+    this.bound = new Set(); this.assigns = new Map();
+    this.rebinds = new Map(); this.globalNames = new Set();
+    this.rowRefs = new Array(lineCount); this.rowAmb = new Array(lineCount);
+    this.commentRows = new Set(); this.errRows = new Set(); this.errors = [];
+    this.idRows = new Array(lineCount); this.pairs = []; this.chains = [];
+    this.cur = { rank: 0, ev: [] }; this.pending = []; this.seenFn = new Set(); this.counts = {};
+    this.late = false; this.pendingName = null;
+  }
+
+  run() {
+    this.prepass();
+    this.walk(this.root);
+    this.drain();
+    this.latePass();
+    return this;
+  }
+
+  // ---- 事前走査: コメント・構文エラー・識別子出現・定義名・束縛名・代入回数・スコープ別の再束縛 ----
+  prepass() {
+    const S = this.spec, root = this.root, lines = this.text.split('\n');
+    const py = S.id === 'python', js = S.id === 'javascript';
+    const bind = (x) => { if (!x) return; if (x.type === 'identifier' || IDENT.has(x.type)) this.bound.add(x.text); else for (const id of idents(x)) this.bound.add(id); };
+    const assign = (x) => {
+      if (!x || MEMBER.has(x.type) || SUBSCRIPT.has(x.type)) return;
+      const names = x.type === 'identifier' ? [x.text] : idents(x);
+      for (const id of names) { this.bound.add(id); this.assigns.set(id, (this.assigns.get(id) || 0) + 1); }
+    };
+    const addRb = (name, scope, any, line) => {
+      if (!this.rebinds.has(name)) this.rebinds.set(name, []);
+      const l = this.rebinds.get(name);
+      if (l.length < 200) l.push({ scope: scope || null, any: !!any, line });
+    };
+    const rb = (x, scope, any) => {
+      if (!x || MEMBER.has(x.type) || SUBSCRIPT.has(x.type)) return;
+      const names = x.type === 'identifier' || IDENT.has(x.type) ? [x.text] : idents(x);
+      for (const id of names) addRb(id, scope, any, x.startPosition.row + 1);
+    };
+    const visit = (n, cls, depth, fs, bs) => {
+      const t = n.type, sr = n.startPosition.row, er = n.endPosition.row;
+      if (COMMENT.has(t)) {
+        const before = (lines[sr] || '').slice(0, n.startPosition.column);
+        if (!before.trim()) for (let r = sr; r <= er; r++) this.commentRows.add(r);
+        else for (let r = sr + 1; r <= er; r++) this.commentRows.add(r);
+        return;
+      }
+      if (t === 'ERROR' || flag(n, 'isMissing')) {
+        for (let r = sr; r <= Math.min(er, this.lineCount - 1); r++) this.errRows.add(r);
+        if (this.errors.length < 200) this.errors.push({ line: sr + 1, endLine: er + 1 });
+      }
+      if (IDENT.has(t)) {
+        if (sr < this.lineCount) (this.idRows[sr] || (this.idRows[sr] = new Set())).add(n.text);
+        return;
+      }
+      if (n !== root && er > sr && flag(n, 'isNamed') && this.closeOf[er] === undefined) this.closeOf[er] = sr;
+      const par = parentOf(n);
+      // 子に渡すスコープ
+      let cfs = fs, cbs = bs;
+      if (FNSCOPE.has(t) && flag(n, 'isNamed')) cfs = cbs = { s: n.startIndex, e: n.endIndex };
+      else if (js && JSBLOCK.has(t) && !(t === 'statement_block' && par && FNSCOPE.has(par.type))) cbs = { s: n.startIndex, e: n.endIndex };
+      const isVarKw = t === 'variable_declarator' && par && par.type === 'variable_declaration';
+      let childCls = cls;
+      let kind = S.defKinds[t];
+      let nameN = kind ? F(n, 'name') : null;
+      if (t === 'variable_declarator') { const v = F(n, 'value'); if (v && FUNCS.has(v.type) && F(n, 'name') && F(n, 'name').type === 'identifier') { kind = 'function'; nameN = F(n, 'name'); } }
+      if (kind && nameN) {
+        if (kind === 'function' && cls && t !== 'variable_declarator') kind = 'method';
+        const pN = F(n, 'parameters');
+        let dscope = bs;
+        if (t === 'variable_declarator') dscope = isVarKw ? fs : bs;
+        else if (js && kind === 'function' && bs !== fs) addRb(nameN.text, fs, false, nameN.startPosition.row + 1); // ブロック内の関数宣言は外側から見えるか環境次第
+        const d = { name: nameN.text, kind, line: nameN.startPosition.row + 1, endLine: er + 1, container: kind === 'function' ? null : cls || null, depth: cls ? 1 : 0, scope: dscope || null, arity: pN ? named(pN).length : null };
+        this.defs.push(d);
+        if (!this.defsByName.has(d.name)) this.defsByName.set(d.name, []);
+        this.defsByName.get(d.name).push(d);
+        childCls = CLASSK.includes(kind) ? d.name : null;
+      }
+      switch (t) {
+        case 'variable_declarator': case 'formal_parameter': case 'catch_formal_parameter': case 'enhanced_for_statement':
+        case 'default_parameter': case 'typed_default_parameter': case 'function_declaration': case 'generator_function_declaration':
+        case 'class_declaration': case 'method_declaration': case 'function_definition': case 'class_definition':
+        case 'interface_declaration': case 'enum_declaration': case 'import_specifier': case 'aliased_import': case 'resource':
+          bind(F(n, 'alias') || F(n, 'name')); break;
+        case 'assignment': case 'augmented_assignment': case 'assignment_expression': case 'augmented_assignment_expression': case 'for_in_statement':
+          assign(F(n, 'left')); break;
+        case 'for_statement': if (S.id === 'python') assign(F(n, 'left')); break;
+        case 'update_expression': assign(F(n, 'argument') || named(n)[0]); break;
+        case 'formal_parameters': case 'parameters': case 'lambda_parameters': case 'typed_parameter': case 'import_clause':
+        case 'inferred_parameters': case 'as_pattern_target': case 'namespace_import': case 'list_splat_pattern': case 'dictionary_splat_pattern':
+        case 'rest_pattern': case 'object_pattern': case 'array_pattern': case 'catch_clause':
+          for (const c of named(n)) if (c.type === 'identifier' || c.type === 'shorthand_property_identifier_pattern') this.bound.add(c.text);
+          break;
+        case 'arrow_function': bind(F(n, 'parameter')); break;
+        case 'import_statement':
+          if (S.id === 'python') for (const c of named(n)) if (c.type === 'dotted_name') this.bound.add(c.text.split('.')[0]);
+          break;
+        case 'import_from_statement': {
+          const m = F(n, 'module_name');
+          for (const c of named(n)) if (c.type === 'dotted_name' && !(m && c.startIndex === m.startIndex)) this.bound.add(c.text);
+          break;
+        }
+        case 'import_declaration': { const seg = n.text.replace(/;\s*$/, '').split('.'); this.bound.add(seg[seg.length - 1].trim()); break; }
+        case 'pair': if (this.pairs.length < 3000) this.pairs.push(n); break;
+        default: break;
+      }
+      // 関数定義以外による名前の束縛（再束縛）をスコープ付きで記録する。呼び出し先を断定してよいかの判断に使う。
+      if (py || js) {
+        switch (t) {
+          case 'variable_declarator': if (kind !== 'function') rb(F(n, 'name'), isVarKw ? fs : bs); break;
+          case 'default_parameter': case 'typed_default_parameter': case 'import_specifier': case 'aliased_import':
+            rb(F(n, 'alias') || F(n, 'name'), bs); break;
+          case 'assignment_pattern': rb(F(n, 'left'), bs); break;
+          case 'named_expression': rb(F(n, 'name'), fs); break;
+          case 'assignment': case 'augmented_assignment': case 'assignment_expression': case 'augmented_assignment_expression':
+            rb(F(n, 'left'), py ? fs : null, js); break;
+          case 'for_in_statement': if (F(n, 'kind')) rb(F(n, 'left'), cbs); else rb(F(n, 'left'), null, true); break;
+          case 'for_statement': if (py) rb(F(n, 'left'), fs); break;
+          case 'update_expression': rb(F(n, 'argument') || named(n)[0], null, true); break;
+          case 'formal_parameters': case 'parameters': case 'lambda_parameters': case 'typed_parameter': case 'import_clause':
+          case 'as_pattern_target': case 'namespace_import': case 'list_splat_pattern': case 'dictionary_splat_pattern':
+          case 'rest_pattern': case 'object_pattern': case 'array_pattern': case 'catch_clause':
+            for (const c of named(n)) if (c.type === 'identifier' || c.type === 'shorthand_property_identifier_pattern') rb(c, t === 'catch_clause' ? cbs : bs);
+            break;
+          case 'arrow_function': rb(F(n, 'parameter'), cfs); break;
+          case 'import_statement':
+            if (py) for (const c of named(n)) if (c.type === 'dotted_name') addRb(c.text.split('.')[0], bs, false, sr + 1);
+            break;
+          case 'import_from_statement': {
+            const m = F(n, 'module_name');
+            for (const c of named(n)) if (c.type === 'dotted_name' && !(m && c.startIndex === m.startIndex)) rb(c, bs);
+            break;
+          }
+          case 'global_statement': case 'nonlocal_statement':
+            for (const c of named(n)) if (c.type === 'identifier') this.globalNames.add(c.text);
+            break;
+          default: break;
+        }
+      }
+      if (CALLS.has(t)) {
+        const fn = F(n, 'function');
+        const prop = t === 'method_invocation' ? (F(n, 'object') ? F(n, 'name') : null) : fn && MEMBER.has(fn.type) ? F(fn, 'property') || F(fn, 'attribute') : null;
+        if (prop && prop.startPosition.row > sr && this.chains.length < 3000) this.chains.push({ n, prop });
+      }
+      if (depth > 900) return;
+      for (const c of kids(n)) visit(c, childCls === undefined ? cls : childCls, depth + 1, cfs, cbs);
+    };
+    visit(root, null, 0, null, null);
+  }
+
+  // ---- 確度・スコープ ----
+  note(rank, ev) {
+    if (rank > this.cur.rank) this.cur.rank = rank;
+    if (ev && this.cur.ev.length < 8 && !this.cur.ev.includes(ev)) this.cur.ev.push(ev);
+  }
+  count(k) { this.counts[k] = (this.counts[k] || 0) + 1; }
+  lookup(name) {
+    for (let i = this.scopes.length - 1; i >= 0; i--) if (this.scopes[i].has(name)) return this.scopes[i].get(name);
+    return null;
+  }
+  declVar(name, ty, line, kind, reassigned, silent) {
+    let t = ty || null;
+    if (t && reassigned) t = { ...t, rank: Math.max(t.rank, 1), label: t.label + '（別の箇所で再代入があるため推測）' };
+    this.scopes[this.scopes.length - 1].set(name, { line, ty: t, kind });
+    if (!silent && this.declLog.length < 5000) this.declLog.push({ name, line, kind, type: t ? t.label : null, conf: t ? CONF[t.rank] : null });
+  }
+  findDef(name, kinds, container) {
+    const l = (this.defsByName.get(name) || []).filter((d) => kinds.includes(d.kind));
+    if (container !== undefined) return l.find((d) => d.container === container) || null;
+    return l[0] || null;
+  }
+  // レシーバなしの名前（JavaScript / Python）を、位置 pos から見える最も内側の定義に結び付ける。
+  // 同じスコープの重複定義や、見える範囲での再束縛（代入・変数・引数・import）があれば断定しない。
+  resolvePlain(name, kinds, pos) {
+    const within = (sc) => !sc || (sc.s <= pos && pos < sc.e);
+    const size = (sc) => (sc ? sc.e - sc.s : Infinity);
+    const all = (this.defsByName.get(name) || []).filter((d) => kinds.includes(d.kind));
+    const vis = all.filter((d) => within(d.scope));
+    if (!vis.length) return { def: null, amb: null, cands: [] };
+    let best = vis[0];
+    for (const d of vis) if (size(d.scope) < size(best.scope)) best = d;
+    const same = vis.filter((d) => size(d.scope) === size(best.scope));
+    if (same.length > 1) return { def: null, amb: `${name} の定義が同じスコープに複数ある（${same.slice(0, 4).map((d) => 'L' + d.line).join('、')}）ため、どれが使われるか断定できない`, cands: same };
+    const g = this.globalNames.has(name);
+    const rbs = (this.rebinds.get(name) || []).filter((r) => r.any || g || (within(r.scope) && size(r.scope) <= size(best.scope)));
+    if (rbs.length) return { def: null, amb: `${name} は L${rbs[0].line} などで代入・変数宣言・引数・import により束縛し直されている可能性があるため、L${best.line} の定義が呼ばれるとは断定できない`, can

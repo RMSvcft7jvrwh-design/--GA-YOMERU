@@ -7,3 +7,6 @@ for(const lang of ['java','javascript','python']){
  await copyFile('node_modules/'+name+'/'+name+'.wasm','dist/vendor/'+name+'.wasm');
  await copyFile('node_modules/'+name+'/LICENSE','dist/vendor/'+name+'-LICENSE.txt');
 }
+
+await copyFile('node_modules/fflate/esm/browser.js','dist/vendor/fflate.js');
+await copyFile('node_modules/fflate/LICENSE','dist/vendor/fflate-LICENSE.txt');

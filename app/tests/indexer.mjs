@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import {Parser,Language} from 'web-tree-sitter';
+import {collectIndex,searchIndex,possibleDefinitions,identifierHints} from '../src/indexer.mjs';
+await Parser.init();
+async function index(lang,source,file){const p=new Parser;p.setLanguage(await Language.load('node_modules/tree-sitter-'+lang+'/tree-sitter-'+lang+'.wasm'));const t=p.parse(source);const result=collectIndex(t.rootNode,lang,file);t.delete();p.delete();return result.records;}
+const a=await index('javascript','export function totalCount(n){return n;}\n// totalCount in comment','a.js');
+const b=await index('javascript','const x = totalCount(3);\nconst y = "totalCount";','b.js');
+const c=await index('python','def totalCount(n):\n return n\n','a.py');
+const q=searchIndex([...a,...b,...c],'totalCount');
+assert(q.some(r=>r.role==='definition'&&r.file==='a.js'));
+assert(!q.some(r=>r.file==='b.js'&&r.line===2));
+assert(!q.some(r=>r.file==='a.js'&&r.line===2));
+const call=q.find(r=>r.role==='call');assert(call&&call.file==='b.js');
+const defs=possibleDefinitions([...a,...b,...c],call);assert.equal(defs.length,1);assert.equal(defs[0].file,'a.js');
+const py=await index('python','total_count = 2\nprint(total_count)\n','b.py');
+assert(py.some(r=>r.role==='target'&&r.name==='total_count'));
+assert(py.some(r=>r.role==='call'&&r.name==='print'));
+const java=await index('java','class X { void f(){ service.run(); } }','X.java');
+assert(java.some(r=>r.role==='definition'&&r.name==='f'));
+assert(java.some(r=>r.role==='call'&&r.name==='run'&&r.display==='service.run'));
+assert.deepEqual(identifierHints('totalCount').map(x=>x.token),['total','Count']);
+assert.equal(identifierHints('XYZUnknown')[0].certainty,'命名からの推測');
+assert.equal(identifierHints('constructor')[0].meaning,'不明');
+console.log('Index: definitions/calls/targets, no comment/string matches, language-isolated candidates, hints PASS');

@@ -14,14 +14,15 @@
 <section class="input-panel">
 <label for="source">コードを貼り付ける</label>
 <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="JavaScript / Python / Java のコード"></textarea>
-<label for="language">言語</label><select id="language"><option value="auto">自動判定（候補）</option><option value="java">Java</option><option value="javascript">JavaScript</option><option value="python">Python</option></select><div class="actions"><label class="button">ファイルを開く<input type="file" id="file" accept=".java,.js,.mjs,.cjs,.py,.ts,.sql,.html,.css,text/plain"></label><button id="read">読む</button><button id="clear">消去</button></div>
-<p id="status" role="status">入力は端末内で処理し、保存しません。</p>
+<label for="language">言語</label><select id="language"><option value="auto">自動判定（候補）</option><option value="java">Java</option><option value="javascript">JavaScript</option><option value="python">Python</option></select><div class="actions"><label class="button">ファイル・ZIPを開く<input type="file" id="file" accept=".zip,.java,.js,.mjs,.cjs,.py,.ts,.sql,.html,.css,text/plain,application/zip"></label><button id="read">読む</button><button id="clear">消去</button></div>
+<div id="projectPanel" hidden><label for="projectFile">ZIP内のファイル</label><select id="projectFile"></select><p id="projectStatus"></p><button id="buildIndex" type="button">ZIP全体の索引を作る</button></div><p id="status" role="status">入力は端末内で処理し、保存しません。</p>
 </section>
 <section id="results" hidden>
 <details id="summary"><summary>全体の構造・定義</summary><ul id="overview"></ul><ul id="symbols"></ul><ul id="calls"></ul></details>
 <div class="row heading"><span>コード</span><span>日本語の字幕</span></div>
 <div id="rows"></div>
 </section>
+<section id="searchPanel" hidden><h2>ローカル識別子検索</h2><p id="indexStatus"></p><div class="actions"><input id="query" type="search" maxlength="128" placeholder="関数名・変数名など" autocomplete="off"><button id="find" type="button">検索</button></div><p id="hints"></p><ul id="matches"></ul><details id="apiDetails" hidden><summary>標準API辞書の候補（実際の型・参照先は未確定）</summary><ul id="apiMatches"></ul></details></section>
 </main>
 <footer>静的解析・Java / JavaScript / Python。メソッドの実際の動作や設計意図は推測しません。</footer>
 <script type="module" src="app.mjs"></script>

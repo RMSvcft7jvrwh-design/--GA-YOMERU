@@ -1,0 +1,28 @@
+{
+  "encoding": "gzip+base64-chunks",
+  "parts": [
+    {
+      "name": "part-000.txt",
+      "sha256": "ac5a1d80c07dd03fb1e105c1fdac7abfb19ca258db25e1f08609459193017080",
+      "bytes": 12000
+    },
+    {
+      "name": "part-001.txt",
+      "sha256": "57164c5b9028b6abdb6fe1eb1e4a65ecd99f8b95838f0843aeeaf4534be82bfb",
+      "bytes": 12000
+    },
+    {
+      "name": "part-002.txt",
+      "sha256": "a5e60e2d0537e579851b5f180c56a5668f69977f6eda186786f8d66a8d6bb7e2",
+      "bytes": 11569
+    }
+  ],
+  "canonical_sha256": "1284052e47a3523855efaa397be78eb1e812bfca5edddc8f41dd7fe378b80fb6",
+  "compressed_sha256": "ac93ef45505cb9a65fe74a0d9433f0c9f27722924c1c12c5edfc94764343fa93",
+  "visible_sha256": "731c2485928d8c00a3ae7bb5d0d2ba8ef53a7d582809ecf561c9c96597b139c0",
+  "usage": {
+    "input_tokens": 5899,
+    "output_tokens": 128000
+  },
+  "stop_reason": "max_tokens"
+}

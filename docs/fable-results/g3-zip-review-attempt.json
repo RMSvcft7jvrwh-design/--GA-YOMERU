@@ -1,0 +1,10 @@
+{
+  "model": "claude-fable-5-2",
+  "text": "",
+  "stop_reason": "max_tokens",
+  "usage": {
+    "input_tokens": 3313,
+    "output_tokens": 2400
+  },
+  "actual_microusd": 122504
+}

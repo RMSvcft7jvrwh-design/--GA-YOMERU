@@ -1,0 +1,376 @@
+のリスト
+os|makedirs(p)|ディレクトリ {0} を（途中の階層も含めて）作成する
+os|remove(p)|ファイル {0} を削除する
+os|getenv(k)|=環境変数 {0} の値（なければ None）
+os.path|join(parts)|={a} をパス区切りでつないだパス文字列
+os.path|exists(p)|=パス {0} が存在するかどうか
+os.path|basename(p)|=パス {0} の最後の名前部分
+os.path|dirname(p)|=パス {0} のディレクトリ部分
+os.path|isfile(p)|=パス {0} がファイルかどうか
+os.path|isdir(p)|=パス {0} がディレクトリかどうか
+json|loads(s)|=JSON 文字列 {0} を解析して得た値
+json|dumps(o)|={0} を JSON 文字列にした値
+json|load(f)|=ファイル {0} から JSON を読み込んで得た値
+json|dump(o, f)|{0} を JSON としてファイル {1} に書き出す
+random|random()|=0 以上 1 未満の乱数
+random|randint(a, b)|={0} 以上 {1} 以下の整数の乱数
+random|choice(xs)|={0} から無作為に選んだ 1 要素
+random|shuffle(xs)|{0} の並びを無作為に入れ替える（リスト自体を変更）
+sys|exit(code)|プログラムを終了する（終了コード: {a}）
+time|sleep(s)|{0} 秒のあいだ処理を止める
+time|time()|=現在時刻（1970 年 1 月 1 日からの秒数）
+re|match(p, s)|=文字列 {1} の先頭がパターン {0} に一致した結果（一致しなければ None）
+re|search(p, s)|=文字列 {1} の中でパターン {0} に最初に一致した結果（なければ None）
+re|sub(p, r, s)|=文字列 {2} の中でパターン {0} に一致した部分を {1} に置き換えた文字列
+re|findall(p, s)|=文字列 {1} の中でパターン {0} に一致した部分すべてのリスト
+re|compile(p)|=パターン {0} をコンパイルした正規表現オブジェクト
+`,
+};
+
+const ENTRIES = [];
+const BY_KEY = new Map();
+const BY_NAME = new Map();
+const OWNERS = new Set();
+
+for (const [lang, raw] of Object.entries(RAW)) {
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    const p = line.split('|');
+    if (p.length < 3) continue;
+    const m = /^([\w$]+)(\(.*\))$/.exec(p[1]);
+    if (!m) continue;
+    let desc = p.slice(2).join('|');
+    const noun = desc.startsWith('=');
+    if (noun) desc = desc.slice(1);
+    const e = { lang, owner: p[0], name: m[1], sig: m[2], desc, noun };
+    ENTRIES.push(e);
+    BY_KEY.set(`${lang}:${e.owner}.${e.name}`, e);
+    const nk = `${lang}:${e.name}`;
+    if (!BY_NAME.has(nk)) BY_NAME.set(nk, []);
+    BY_NAME.get(nk).push(e);
+    OWNERS.add(`${lang}:${e.owner}`);
+  }
+}
+
+export function lookupApi(lang, owner, name) {
+  return BY_KEY.get(`${lang}:${owner}.${name}`) || null;
+}
+
+export function hasOwner(lang, owner) {
+  return OWNERS.has(`${lang}:${owner}`);
+}
+
+export function candidatesByName(lang, name) {
+  return BY_NAME.get(`${lang}:${name}`) || [];
+}
+
+export function apiLabel(e) {
+  const meta = API_META[e.lang];
+  return `${e.owner ? e.owner + '.' : ''}${e.name}${e.sig}（${meta.version}・${meta.source}）`;
+}
+
+export function fill(desc, recv, args) {
+  const a = args || [];
+  return desc
+    .replace(/\{r\}/g, recv || '対象')
+    .replace(/\{a\}/g, a.length ? a.join('、') : '引数なし')
+    .replace(/\{(\d)\}/g, (_, i) => (a[Number(i)] !== undefined ? a[Number(i)] : '（省略）'));
+}
+
+export function searchApi(query, lang, limit = 40) {
+  const q = String(query || '').trim().toLowerCase();
+  const out = [];
+  if (!q) return out;
+  const exact = [], partial = [];
+  for (const e of ENTRIES) {
+    if (lang && e.lang !== lang) continue;
+    const full = `${e.owner}.${e.name}`.toLowerCase();
+    if (e.name.toLowerCase() === q || full === q) exact.push(e);
+    else if (q.length >= 2 && (full.includes(q) || e.desc.includes(query.trim()))) partial.push(e);
+  }
+  for (const e of exact.concat(partial)) {
+    if (out.length >= limit) break;
+    out.push({ ...e, label: apiLabel(e), text: fill(e.desc, 'レシーバ', []).replace(/引数なし/g, '引数') });
+  }
+  return out;
+}
+
+export function apiCount() {
+  const c = {};
+  for (const e of ENTRIES) c[e.lang] = (c[e.lang] || 0) + 1;
+  return c;
+}
+<<<END FILE>>>
+<<<FILE src/core/explain.js>>>
+// 共通エンジン: 構文木から行字幕を作る。式の日本語化、スコープ、呼び出し解決、確度（確定/推測/不明）を扱う。
+// 入力コードは一切実行しない。構文木のノード種別とテキストだけを読む。
+import { lookupApi, candidatesByName, fill, apiLabel } from './dict-api.js';
+
+export const CONF = ['confirmed', 'guess', 'unknown'];
+export const F = (n, name) => (n ? n.childForFieldName(name) : null);
+export const kids = (n) => (n ? n.children.filter(Boolean) : []);
+const COMMENT = new Set(['comment', 'line_comment', 'block_comment']);
+export const named = (n) => (n ? n.namedChildren.filter((c) => c && !COMMENT.has(c.type)) : []);
+const flag = (n, k) => (typeof n[k] === 'function' ? n[k]() : !!n[k]);
+export const hasErr = (n) => flag(n, 'hasError');
+export const clip = (s, max = 40) => {
+  const t = String(s).replace(/\s+/g, ' ').trim();
+  return t.length > max ? t.slice(0, max - 1) + '…' : t;
+};
+
+const IDENT = new Set(['identifier', 'type_identifier', 'property_identifier', 'shorthand_property_identifier', 'shorthand_property_identifier_pattern', 'field_identifier']);
+const MEMBER = new Set(['member_expression', 'field_access', 'attribute']);
+const SUBSCRIPT = new Set(['subscript_expression', 'array_access', 'subscript']);
+const CALLS = new Set(['call_expression', 'call', 'method_invocation']);
+const NEW = new Set(['new_expression', 'object_creation_expression']);
+const FUNCS = new Set(['arrow_function', 'function_expression', 'function', 'generator_function', 'lambda_expression', 'method_definition']);
+const BLOCKS = new Set(['statement_block', 'block', 'constructor_body']);
+const CLASSK = ['class', 'interface', 'enum'];
+const STR = new Set(['string', 'string_literal', 'template_string', 'concatenated_string', 'character_literal']);
+const COLL = { array: '配列', list: 'リスト', tuple: 'タプル', set: '集合', array_initializer: '配列' };
+
+export function idents(n, out = [], depth = 0) {
+  if (!n || depth > 6) return out;
+  if (n.type === 'identifier' || n.type === 'shorthand_property_identifier_pattern') { out.push(n.text); return out; }
+  for (const c of named(n)) idents(c, out, depth + 1);
+  return out;
+}
+function firstIdent(n) { const l = idents(n); return l.length ? l[0] : null; }
+
+export class Engine {
+  constructor(spec, text, root, lineCount) {
+    this.spec = spec; this.text = text; this.root = root; this.lineCount = lineCount;
+    this.caps = new Array(lineCount); this.contOf = new Array(lineCount); this.closeOf = new Array(lineCount);
+    this.scopes = [new Map()]; this.fnStack = []; this.classStack = [];
+    this.defs = []; this.defsByName = new Map();
+    this.calls = []; this.imports = []; this.importNames = new Map(); this.unresolved = []; this.order = [];
+    this.declLog = []; this.memberTypes = new Map(); this.javaImports = new Set();
+    this.bound = new Set(); this.assigns = new Map();
+    this.commentRows = new Set(); this.errRows = new Set(); this.errors = [];
+    this.idRows = new Array(lineCount); this.pairs = []; this.chains = [];
+    this.cur = { rank: 0, ev: [] }; this.pending = []; this.seenFn = new Set(); this.counts = {};
+    this.late = false; this.pendingName = null;
+  }
+
+  run() {
+    this.prepass();
+    this.walk(this.root);
+    this.drain();
+    this.latePass();
+    return this;
+  }
+
+  // ---- 事前走査: コメント・構文エラー・識別子出現・定義名・束縛名・代入回数 ----
+  prepass() {
+    const S = this.spec, root = this.root, lines = this.text.split('\n');
+    const bind = (x) => { if (!x) return; if (x.type === 'identifier' || IDENT.has(x.type)) this.bound.add(x.text); else for (const id of idents(x)) this.bound.add(id); };
+    const assign = (x) => {
+      if (!x || MEMBER.has(x.type) || SUBSCRIPT.has(x.type)) return;
+      const names = x.type === 'identifier' ? [x.text] : idents(x);
+      for (const id of names) { this.bound.add(id); this.assigns.set(id, (this.assigns.get(id) || 0) + 1); }
+    };
+    const visit = (n, cls, depth) => {
+      const t = n.type, sr = n.startPosition.row, er = n.endPosition.row;
+      if (COMMENT.has(t)) {
+        const before = (lines[sr] || '').slice(0, n.startPosition.column);
+        if (!before.trim()) for (let r = sr; r <= er; r++) this.commentRows.add(r);
+        else for (let r = sr + 1; r <= er; r++) this.commentRows.add(r);
+        return;
+      }
+      if (t === 'ERROR' || flag(n, 'isMissing')) {
+        for (let r = sr; r <= Math.min(er, this.lineCount - 1); r++) this.errRows.add(r);
+        if (this.errors.length < 200) this.errors.push({ line: sr + 1, endLine: er + 1 });
+      }
+      if (IDENT.has(t)) {
+        if (sr < this.lineCount) (this.idRows[sr] || (this.idRows[sr] = new Set())).add(n.text);
+        return;
+      }
+      if (n !== root && er > sr && flag(n, 'isNamed') && this.closeOf[er] === undefined) this.closeOf[er] = sr;
+      let childCls = cls;
+      let kind = S.defKinds[t];
+      let nameN = kind ? F(n, 'name') : null;
+      if (t === 'variable_declarator') { const v = F(n, 'value'); if (v && FUNCS.has(v.type) && F(n, 'name') && F(n, 'name').type === 'identifier') { kind = 'function'; nameN = F(n, 'name'); } }
+      if (kind && nameN) {
+        if (kind === 'function' && cls && t !== 'variable_declarator') kind = 'method';
+        const d = { name: nameN.text, kind, line: nameN.startPosition.row + 1, endLine: er + 1, container: kind === 'function' ? null : cls || null, depth: cls ? 1 : 0 };
+        this.defs.push(d);
+        if (!this.defsByName.has(d.name)) this.defsByName.set(d.name, []);
+        this.defsByName.get(d.name).push(d);
+        childCls = CLASSK.includes(kind) ? d.name : null;
+      }
+      switch (t) {
+        case 'variable_declarator': case 'formal_parameter': case 'catch_formal_parameter': case 'enhanced_for_statement':
+        case 'default_parameter': case 'typed_default_parameter': case 'function_declaration': case 'generator_function_declaration':
+        case 'class_declaration': case 'method_declaration': case 'function_definition': case 'class_definition':
+        case 'interface_declaration': case 'enum_declaration': case 'import_specifier': case 'aliased_import': case 'resource':
+          bind(F(n, 'alias') || F(n, 'name')); break;
+        case 'assignment': case 'augmented_assignment': case 'assignment_expression': case 'augmented_assignment_expression': case 'for_in_statement':
+          assign(F(n, 'left')); break;
+        case 'for_statement': if (S.id === 'python') assign(F(n, 'left')); break;
+        case 'update_expression': assign(F(n, 'argument') || named(n)[0]); break;
+        case 'formal_parameters': case 'parameters': case 'lambda_parameters': case 'typed_parameter': case 'import_clause':
+        case 'inferred_parameters': case 'as_pattern_target': case 'namespace_import': case 'list_splat_pattern': case 'dictionary_splat_pattern':
+        case 'rest_pattern': case 'object_pattern': case 'array_pattern': case 'catch_clause':
+          for (const c of named(n)) if (c.type === 'identifier' || c.type === 'shorthand_property_identifier_pattern') this.bound.add(c.text);
+          break;
+        case 'arrow_function': bind(F(n, 'parameter')); break;
+        case 'import_statement':
+          if (S.id === 'python') for (const c of named(n)) if (c.type === 'dotted_name') this.bound.add(c.text.split('.')[0]);
+          break;
+        case 'import_from_statement': {
+          const m = F(n, 'module_name');
+          for (const c of named(n)) if (c.type === 'dotted_name' && !(m && c.startIndex === m.startIndex)) this.bound.add(c.text);
+          break;
+        }
+        case 'import_declaration': { const seg = n.text.replace(/;\s*$/, '').split('.'); this.bound.add(seg[seg.length - 1].trim()); break; }
+        case 'pair': if (this.pairs.length < 3000) this.pairs.push(n); break;
+        default: break;
+      }
+      if (CALLS.has(t)) {
+        const fn = F(n, 'function');
+        const prop = t === 'method_invocation' ? (F(n, 'object') ? F(n, 'name') : null) : fn && MEMBER.has(fn.type) ? F(fn, 'property') || F(fn, 'attribute') : null;
+        if (prop && prop.startPosition.row > sr && this.chains.length < 3000) this.chains.push({ n, prop });
+      }
+      if (depth > 900) return;
+      for (const c of kids(n)) visit(c, childCls === undefined ? cls : childCls, depth + 1);
+    };
+    visit(root, null, 0);
+  }
+
+  // ---- 確度・スコープ ----
+  note(rank, ev) {
+    if (rank > this.cur.rank) this.cur.rank = rank;
+    if (ev && this.cur.ev.length < 8 && !this.cur.ev.includes(ev)) this.cur.ev.push(ev);
+  }
+  count(k) { this.counts[k] = (this.counts[k] || 0) + 1; }
+  lookup(name) {
+    for (let i = this.scopes.length - 1; i >= 0; i--) if (this.scopes[i].has(name)) return this.scopes[i].get(name);
+    return null;
+  }
+  declVar(name, ty, line, kind, reassigned, silent) {
+    let t = ty || null;
+    if (t && reassigned) t = { ...t, rank: Math.max(t.rank, 1), label: t.label + '（別の箇所で再代入があるため推測）' };
+    this.scopes[this.scopes.length - 1].set(name, { line, ty: t, kind });
+    if (!silent && this.declLog.length < 5000) this.declLog.push({ name, line, kind, type: t ? t.label : null, conf: t ? CONF[t.rank] : null });
+  }
+  findDef(name, kinds, container) {
+    const l = (this.defsByName.get(name) || []).filter((d) => kinds.includes(d.kind));
+    if (container !== undefined) return l.find((d) => d.container === container) || null;
+    return l[0] || null;
+  }
+  isSelf(o) {
+    return !!o && (o.type === 'this' || (this.spec.id === 'python' && o.type === 'identifier' && o.text === 'self' && this.classStack.length > 0));
+  }
+  unres(name, reason, line) {
+    if (this.unresolved.length < 500) this.unresolved.push({ name, line, reason });
+  }
+
+  // 値（初期化式）から型を求める。分からなければ null。
+  valueType(v) {
+    if (!v) return null;
+    const S = this.spec;
+    const lit = S.literalType(v);
+    if (lit) return { owner: lit, rank: 0, label: `${lit} のリテラルで初期化` };
+    let cname = null;
+    if (NEW.has(v.type)) { const c = F(v, 'constructor') || F(v, 'type'); cname = c ? c.text.replace(/<[\s\S]*$/, '') : null; }
+    else if (S.id === 'python' && v.type === 'call' && F(v, 'function') && F(v, 'function').type === 'identifier') cname = F(v, 'function').text;
+    if (!cname) return null;
+    if (this.findDef(cname, CLASSK)) return { owner: cname, user: true, rank: 0, label: `クラス ${cname} のインスタンスで初期化` };
+    if (this.findDef(cname, ['function', 'method']) || this.lookup(cname) || this.importNames.has(cname)) return null;
+    const o = S.ctorType(cname, this);
+    return o ? { owner: o.owner, rank: o.rank, label: `${cname} の生成で初期化${o.why ? '（' + o.why + '）' : ''}` } : null;
+  }
+
+  // レシーバの型を求める。{owner, rank, user, ev} または null。
+  typeOf(r) {
+    if (!r) return null;
+    const S = this.spec, t = r.type;
+    if (t === 'parenthesized_expression') return this.typeOf(named(r)[0]);
+    if (t === 'identifier') {
+      if (this.late) return null;
+      const name = r.text;
+      const v = this.lookup(name);
+      if (v) return v.ty ? { ...v.ty, ev: `${name} は L${v.line} で ${v.ty.label}` } : null;
+      const imp = this.importNames.get(name);
+      if (imp && imp.kind === 'module') return { owner: imp.module, rank: 0, ev: `${name} は L${imp.line} で import したモジュール ${imp.module}` };
+      if (imp) return null;
+      const cls = this.findDef(name, CLASSK);
+      if (cls) return { owner: name, user: true, rank: 0, ev: `${name} は L${cls.line} で定義された型` };
+      if (this.bound.has(name)) return null;
+      const g = S.globalType ? S.globalType(name, this) : null;
+      return g ? { ...g, ev: g.label } : null;
+    }
+    if (MEMBER.has(t)) {
+      const o = F(r, 'object'), p = F(r, 'property') || F(r, 'field') || F(r, 'attribute');
+      if (!o || !p || this.late) return null;
+      if (this.isSelf(o)) {
+        if (S.id === 'java') { const v = this.lookup(p.text); return v && v.ty && v.kind === 'field' ? { ...v.ty, ev: `フィールド ${p.text} は L${v.line} で ${v.ty.label}` } : null; }
+        const m = this.memberTypes.get(p.text);
+        return m ? { ...m, rank: Math.max(m.rank, 1), ev: `自身の ${p.text} への代入（L${m.line}）から推測` } : null;
+      }
+      const g = S.memberType ? S.memberType(r.text.replace(/\s+/g, ''), o, p, this) : null;
+      return g ? { ...g, ev: g.label } : null;
+    }
+    const vt = this.valueType(r);
+    return vt ? { ...vt, ev: vt.label } : null;
+  }
+
+  // ---- 式の日本語化 ----
+  raw(n) {
+    if (!this.late && n.endPosition.row > n.startPosition.row) this.queueFuncs(n, 0);
+    return clip(n.text, 40);
+  }
+  queueFuncs(n, depth) {
+    if (depth > 12) return;
+    for (const c of named(n)) {
+      if (FUNCS.has(c.type)) this.queue(c, F(c, 'name') ? F(c, 'name').text : null);
+      else if (c.endPosition.row > c.startPosition.row) this.queueFuncs(c, depth + 1);
+    }
+  }
+  queue(node, name) {
+    const body = F(node, 'body');
+    if (this.late || !body || !BLOCKS.has(body.type) || this.seenFn.has(node.id)) return;
+    this.seenFn.add(node.id);
+    this.pending.push({ node, name });
+  }
+  cond(c) {
+    if (!c) return '（条件なし）';
+    if (c.type === 'parenthesized_expression' || c.type === 'expression_statement') { const i = named(c)[0]; return i ? this.cond(i) : clip(c.text); }
+    return this.ex(c);
+  }
+  binText(op, a, b, ln, rn) {
+    const strish = (x) => x && STR.has(x.type);
+    switch (op) {
+      case '+': return strish(ln) || strish(rn) ? `${a} と ${b} を連結した文字列` : `${a} と ${b} を足した値（文字列などの場合は連結）`;
+      case '-': return `${a} から ${b} を引いた値`;
+      case '*': return `${a} と ${b} を掛けた値`;
+      case '/': return `${a} を ${b} で割った値`;
+      case '//': return `${a} を ${b} で割って小数点以下を切り捨てた値`;
+      case '%': return strish(ln) ? `${a} に ${b} を埋め込んだ文字列（% 書式）` : `${a} を ${b} で割った余り`;
+      case '**': return `${a} の ${b} 乗`;
+      case '==': return `${a} が ${b} と等しい`;
+      case '===': return `${a} が ${b} と厳密に等しい（型も同じ）`;
+      case '!=': return `${a} が ${b} と等しくない`;
+      case '!==': return `${a} が ${b} と厳密には等しくない`;
+      case '<': return `${a} が ${b} より小さい`;
+      case '<=': return `${a} が ${b} 以下`;
+      case '>': return `${a} が ${b} より大きい`;
+      case '>=': return `${a} が ${b} 以上`;
+      case '&&': case 'and': return `${a} かつ ${b}`;
+      case '||': case 'or': return `${a} または ${b}`;
+      case '??': return `${a}（null や undefined の場合は ${b}）`;
+      case 'in': return this.spec.id === 'python' ? `${a} が ${b} に含まれる` : `${b} に ${a} というプロパティがある`;
+      case 'not in': return `${a} が ${b} に含まれない`;
+      case 'is': return `${a} が ${b} と同一である`;
+      case 'is not': return `${a} が ${b} と同一でない`;
+      case 'instanceof': return `${a} が ${b} のインスタンスである`;
+      default: return `${a} ${op} ${b}（演算 ${op} の結果）`;
+    }
+  }
+  ex(n, d = 0) {
+    if (!n) return '（なし）';
+    if (d > 5) return this.raw(n);
+    const t = n.type;
+    if (t === 'ERROR' || (hasErr(n) && d === 0 && named(n).length === 0)) { this.note(1, '構文エラーを含む式のため推測'); return this.raw(n); }
+    switch (t) {
+      cas

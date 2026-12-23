@@ -1,0 +1,692 @@
+<<<BEGIN PROJECT>>>
+<<<FILE package.json>>>
+{
+  "name": "code-ga-yomeru",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "コードが読める君: コードに日本語の行字幕を付ける完全ローカルPWA（静的読解補助具）",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs",
+    "test": "node scripts/build.mjs && node --test tests/core.test.mjs tests/zip.test.mjs tests/parse.test.mjs tests/static.test.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "tree-sitter-java": "0.23.5",
+    "tree-sitter-javascript": "0.25.0",
+    "tree-sitter-python": "0.25.0",
+    "web-tree-sitter": "0.27.3"
+  }
+}
+<<<END FILE>>>
+<<<FILE .npmrc>>>
+ignore-scripts=true
+audit=false
+fund=false
+<<<END FILE>>>
+<<<FILE LICENSE>>>
+MIT License
+
+Copyright (c) 2026 CODE-GA-YOMERU contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+<<<END FILE>>>
+<<<FILE THIRD_PARTY_LICENSES.md>>>
+# 第三者ライブラリとライセンス
+
+ビルド時に `node_modules` から公式配布物をコピーして `dist/vendor/` に同梱します。
+各パッケージに含まれるライセンス本文は、ビルド時に `dist/licenses/` へコピーされます。
+
+| パッケージ | 版 | 用途 | ライセンス | 同梱物 |
+|---|---|---|---|---|
+| web-tree-sitter | 0.27.3 | WASM 構文解析ランタイム | MIT | ESM の JS 本体と WASM |
+| tree-sitter-java | 0.23.5 | Java 文法 | MIT | tree-sitter-java.wasm |
+| tree-sitter-javascript | 0.25.0 | JavaScript 文法 | MIT | tree-sitter-javascript.wasm |
+| tree-sitter-python | 0.25.0 | Python 文法 | MIT | tree-sitter-python.wasm |
+| fflate | 0.8.2 | ZIP の DEFLATE 展開（Inflate のみ使用） | MIT | esm/browser.js |
+
+- ライセンス種別は各パッケージの package.json の `license` 欄に基づく記載です。再配布前に `dist/licenses/` の本文を確認してください。
+- フォントは同梱していません（端末のシステムフォントのみ使用）。
+- API 辞書・識別子辞書・説明規則は本プロジェクトで独自に記述した要約であり、公式ドキュメントの文章を転載していません。
+<<<END FILE>>>
+<<<FILE README.md>>>
+# コードが読める君（CODE-GA-YOMERU）候補実装 v0.1
+
+コードを貼り付け／ファイル／ZIP で読み込み、原文の右隣に日本語の行字幕を常時表示する、完全ローカル動作の PWA です。
+外部 AI・API キー・CDN・解析 SDK は使いません。入力コードは実行せず、テキストとして解析・表示するだけです。
+
+> **状態の正直な記載**: この成果物は 1 回の出力で作成した独立候補実装です。作成時点でビルド・自動テスト・実機確認は**一切実行していません**（実行手段がないため）。下記コマンドで第三者が検証してください。iPhone 実機・機内モード・通信監査は**未検証**です。仕様書の G0〜G5 の承認・完成宣言を意味しません。
+
+## 1. ビルド・起動・テスト（正確なコマンド）
+
+前提: Node.js 20 以上、npm。
+
+```
+npm install
+npm run build
+npm test
+npm run serve
+```
+
+- `npm install`: `.npmrc` の `ignore-scripts=true` により、依存パッケージのインストールスクリプト（ネイティブビルド等）は実行しません。必要なのは各パッケージ同梱の JS/WASM だけです。版は package.json で完全固定しています。**package-lock.json は本出力に含めていません**（ハッシュを捏造できないため）。初回 `npm install` で生成されたものをコミットし、以後は `npm ci` を使ってください。
+- `npm run build`: `src/` と公式パッケージ内の WASM/JS を `dist/` にコピーし、アイコン PNG と Service Worker の資産一覧（内容ハッシュ付き）を生成します。外部通信はしません。バンドラ不使用です。
+- `npm test`: ビルド後、Node 標準テストランナーで `tests/` を実行します（追加の開発依存なし）。
+- `npm run serve`: `dist/` を `127.0.0.1:8080` で配信します（`PORT` 環境変数で変更可）。ブラウザで `http://127.0.0.1:8080/` を開きます。iPhone で試す場合は HTTPS の静的ホスティングに `dist/` をそのまま置いてください（Service Worker は HTTPS か localhost が必要）。
+
+再配布物は `dist/` ディレクトリ一式です（静的ファイルのみ）。
+
+## 2. 設計概要
+
+```
+src/index.html, styles.css, app.js   UI（メインスレッド。DOM は textContent のみで構築）
+src/worker.js                        解析用 Web Worker（構文解析・ZIP 展開・検索を隔離）
+src/sw.js                            Service Worker（アプリ資産のみ事前キャッシュ）
+src/core/limits.js                   入力上限（提案値）
+src/core/detect.js                   言語自動判定（拡張子＋特徴量、曖昧時は構文解析の試行）
+src/core/explain.js                  共通エンジン（行字幕・式の日本語化・スコープ・呼び出し解決・確度）
+src/core/lang-java.js / lang-javascript.js / lang-python.js   言語別規則（独立に追加可能）
+src/core/dict-api.js                 API 辞書（言語・版・型・シグネチャ・出典・適用条件）
+src/core/identifiers.js              識別子分割・単語／略語辞書（常に「推測」扱い）
+src/core/simple.js                   SQL/HTML/CSS の簡易（行ベース）解析
+src/core/zip.js                      安全な ZIP 読込（自前の中央ディレクトリ検証＋上限付き展開）
+src/core/project.js                  ファイル間の定義解決・検索
+src/core/analyze.js                  パイプライン（入力検証→判定→AST→規則→字幕→概要）
+```
+
+解析パイプライン: 入力検証 → 言語判定 → Tree-sitter(WASM) で AST → 事前走査（コメント・構文エラー・識別子出現・定義名・代入回数）→ 文単位の規則照合と字幕生成（スコープと宣言型を追跡）→ 行の後処理（閉じ括弧・継続行・空行・コメント）→ 全体概要（構造・処理順・呼び出し関係・未解決一覧）。
+
+### 確度の三段階
+
+| 表示 | 意味 | 例 |
+|---|---|---|
+| 確（確定） | 構文、または解決済みの宣言・import・辞書に根拠がある | `List<String> items` と `import java.util.List` がある `items.clear()` →「items の要素をすべて削除する」 |
+| 推（推測） | 型ヒント・再代入あり・import 不明・構文エラー範囲内・簡易解析など | `this.items = []` に基づく `this.items.push(x)` |
+| 不（不明） | 型や定義が未解決、辞書未収録、未対応構文 | 型不明の `items.clear()` →「items の clear メソッドを呼び出す（型が未解決のため具体的な動作は不明）」 |
+
+名前だけで動作を断定しません。同名の辞書候補は行詳細の「根拠」に「候補（推測）」として出すだけです。組み込み名（`console`、`print`、`len` 等）は、ファイル内で再定義・束縛されていない場合のみ確定とします。Python のモジュール関数は `import` の束縛がある場合のみ解決します。
+
+## 3. 対応言語と深度（Q01 への提案。未承認）
+
+| 言語 | 方式 | 深度 |
+|---|---|---|
+| Java | Tree-sitter 構文木 | 宣言・代入・分岐・ループ・例外・呼び出し・型に基づく API 辞書（java.lang / java.util の一部） |
+| JavaScript | Tree-sitter 構文木 | 同上＋コールバック内・オブジェクトリテラル行・メソッドチェーン行 |
+| Python | Tree-sitter 構文木 | 同上＋内包表記・with・デコレータ・`__main__` 判定 |
+| TypeScript | **近似**（JavaScript 文法で解析） | 型注釈などは構文エラー範囲として表示。警告を常に表示。専用文法は未同梱 |
+| SQL / HTML / CSS | **簡易解析**（行ベース、構文木なし） | 行頭キーワード・タグ・プロパティの辞書引き。すべて「推測」扱い |
+
+その他の言語は未対応です（言語不明として説明なしで表示します）。
+
+## 4. 入力上限（Q03 への提案値。iPhone 実測は未実施）
+
+`src/core/limits.js` に集約: 1 ファイル 600,000 文字・12,000 行、ZIP 本体 25MB、エントリ 3,000 件、展開合計 60MB、1 ファイル 2MB、索引対象 400 ファイル、解析タイムアウト 30 秒、ZIP タイムアウト 120 秒。超過時は理由を表示して拒否またはスキップします。
+
+## 5. 安全性・プライバシー
+
+- 入力コードは実行しません。動的コード評価・HTML 文字列の直接描画は使用していません（`tests/static.test.mjs` が `src/` を静的検査）。
+- 永続ストレージ API を使用しません。設定も保存しません。「消去」でワーカーを破棄しメモリ上の入力を捨てます。Service Worker はビルド時に列挙したアプリ資産だけをキャッシュします。
+- 通信はアプリ自身の資産取得（同一オリジン）だけです。CSP（`connect-src 'self'` 等）を index.html と同梱サーバーの両方で指定しています。外部リンク・外部検索は実装していません（Q02 未承認のため）。
+- ZIP: 中央ディレクトリを自前で検証（パストラバーサル・絶対パス・ZIP64・分割・重複オフセット・件数・宣言サイズ合計を拒否、暗号化・シンボリックリンク・対象外拡張子・過大ファイルはスキップ）。DEFLATE は 8KB ずつ投入して出力量を監視し、宣言サイズ超過で中断。CRC32 検証あり。
+- 解析と ZIP 展開は Web Worker 内。取消ボタンとタイムアウトでワーカーを強制終了します（その場合プロジェクトは再読込が必要）。
+
+## 6. 要件トレーサビリティ
+
+| ID | 実装箇所 | 状態 |
+|---|---|---|
+| R01/R12 | 依存は同梱 WASM/JS のみ、外部通信なし | 実装。通信監査は未実施 |
+| R02 | sw.js、manifest、390px 向け CSS | 実装。実機オフライン未検証 |
+| R03 | detect.js、言語セレクト（自動＋手動訂正） | 実装 |
+| R04 | 行ごとのグリッド（行番号・原文・字幕が同一行要素） | 実装 |
+| R05 | explain.js と lang-*.js | 実装（対応構文は上表） |
+| R06 | identifiers.js（推測）＋定義行・宣言型（確定） | 実装 |
+| R07 | 概要パネル（構造・処理順・呼び出し・未解決・import） | 実装 |
+| R08 | zip.js、project.js | 実装（下記の限界あり） |
+| R09 | 検索パネル（API 辞書・識別子辞書・プロジェクト定義・参照） | ローカルのみ実装 |
+| R10/R11 | 上記 5 章 | 実装。実機での非保存確認は未実施 |
+
+## 7. 既知の限界（未完事項）
+
+- 実機 Safari、ホーム画面起動、機内モード、通信監査、性能測定は未実施。最低対応は iOS/Safari 16.4 以上を想定（モジュール Worker と WASM 用 CSP キーワードのため）。未検証。
+- T04 の品質指標（網羅率・誤説明率）は未測定。評価用正解データの分離・独立レビューは未実施。テスト内のサンプルは実装用の最小限です。
+- スコープは関数・クラス単位で追跡します。ブロックスコープの隠蔽、継承、オーバーロード解決、ジェネリクス、戻り値型の伝播、動的ディスパッチ、リフレクションは扱いません。該当箇所は「不明」または「推測」になります。
+- Java の同名メソッドは名前単位で対応付けます。別クラスの同名メソッドと取り違える可能性があるため、行詳細に定義行を根拠として表示します。
+- ファイル間解決は、JS の相対 import、Python のモジュール import、Java の import／同一パッケージのクラスに限ります。ZIP 内の参照検索は単語境界つきテキスト一致（コメント・文字列も一致します）。
+- 式が長い・深い場合は原文の断片をそのまま示します。複数行の式の途中行は「↑ L n の続き」と表示します。
+- TypeScript は近似、SQL/HTML/CSS は簡易解析です。ZIP 内ファイル名は UTF-8 として解釈します。改行は LF に正規化して表示します。
+- 取消・タイムアウト時は読み込み済み ZIP も破棄されます。
+- 辞書は小規模です（Java 約 100、JavaScript 約 100、Python 約 110 項目）。未収録 API は「不明」と表示します。出典は各公式仕様の要約であり、版差は辞書の版表記（Java SE 17 / ECMAScript 2023 / Python 3.12）以外を保証しません。
+- 開発棋譜・費用台帳・Git 運用記録は本出力には含みません（単発出力のため）。
+
+## 8. 辞書と規則の保守
+
+- API 辞書: `src/core/dict-api.js` の `RAW`（1 行 = `所有者|メンバー(シグネチャ)|説明`）。`{r}` はレシーバ、`{a}` は全引数、`{0}` `{1}` は個別引数。
+- 識別子辞書: `src/core/identifiers.js` の `WORDS` と `ABBR`。
+- 言語追加: `lang-*.js` と同形の仕様オブジェクト（`handlers`、`defKinds`、`literalType`、`nestedFunc`）を作り、`analyze.js` の `TREE` に登録、文法 WASM を `scripts/assets.mjs` に追加します。
+<<<END FILE>>>
+<<<FILE scripts/assets.mjs>>>
+// 依存パッケージ内の公式配布物（JS/WASM）の場所を特定する。ビルドとテストで共用。
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export function pkgDir(name) {
+  const d = path.join(ROOT, 'node_modules', name);
+  if (!fs.existsSync(d)) throw new Error(`依存パッケージ ${name} が見つかりません。先に npm install を実行してください。`);
+  return d;
+}
+
+function find(dir, names, depth = 3) {
+  for (const n of names) {
+    const p = path.join(dir, n);
+    if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
+  }
+  if (depth <= 0) return null;
+  const subs = fs.readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name !== 'node_modules' && e.name !== 'debug' && !e.name.startsWith('.'))
+    .map((e) => e.name).sort();
+  for (const s of subs) {
+    const r = find(path.join(dir, s), names, depth - 1);
+    if (r) return r;
+  }
+  return null;
+}
+
+function must(p, what) {
+  if (!p) throw new Error(`${what} が依存パッケージ内に見つかりません（版を確認してください）。`);
+  return p;
+}
+
+function esmEntry(dir) {
+  try {
+    const pj = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    let e = pj.exports && (pj.exports['.'] || pj.exports);
+    if (e && typeof e === 'object') e = e.import || e.default;
+    if (e && typeof e === 'object') e = e.default;
+    if (typeof e === 'string' && e.endsWith('.js') && fs.existsSync(path.join(dir, e))) return path.join(dir, e);
+  } catch { /* 既定名にフォールバック */ }
+  return null;
+}
+
+export function locateAssets() {
+  const wts = pkgDir('web-tree-sitter');
+  const grammar = (lang) => must(find(pkgDir(`tree-sitter-${lang}`), [`tree-sitter-${lang}.wasm`]), `tree-sitter-${lang}.wasm`);
+  return {
+    tsJs: must(esmEntry(wts) || find(wts, ['web-tree-sitter.js', 'tree-sitter.js']), 'web-tree-sitter の ESM 本体'),
+    tsWasm: must(find(wts, ['web-tree-sitter.wasm', 'tree-sitter.wasm']), 'web-tree-sitter の WASM'),
+    grammars: { java: grammar('java'), javascript: grammar('javascript'), python: grammar('python') },
+    fflate: must(find(pkgDir('fflate'), ['esm/browser.js']), 'fflate の ESM（esm/browser.js）'),
+    licenses: ['web-tree-sitter', 'tree-sitter-java', 'tree-sitter-javascript', 'tree-sitter-python', 'fflate']
+      .map((n) => ({ name: n, file: find(pkgDir(n), ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'license'], 0) })),
+  };
+}
+<<<END FILE>>>
+<<<FILE scripts/build.mjs>>>
+// 再現可能ビルド: src と公式パッケージの資産を dist にコピーし、アイコンと SW 資産一覧を生成する。
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
+import { ROOT, locateAssets } from './assets.mjs';
+
+const SRC = path.join(ROOT, 'src');
+const DIST = path.join(ROOT, 'dist');
+
+function copyDir(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const e of fs.readdirSync(from, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const s = path.join(from, e.name), d = path.join(to, e.name);
+    if (e.isDirectory()) copyDir(s, d); else fs.copyFileSync(s, d);
+  }
+}
+
+function listFiles(dir, base = dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) listFiles(p, base, out); else out.push(path.relative(base, p).split(path.sep).join('/'));
+  }
+  return out.sort();
+}
+
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; }
+  return t;
+})();
+function crc32(buf) { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function chunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+// 単純な図形アイコン（左: コード行、右: 字幕行）を PNG として生成する。
+function makeIcon(size) {
+  const raw = Buffer.alloc((size * 4 + 1) * size);
+  const u = size / 16;
+  for (let y = 0; y < size; y++) {
+    const row = y * (size * 4 + 1);
+    raw[row] = 0;
+    for (let x = 0; x < size; x++) {
+      let col = [18, 53, 91];
+      const gy = y / u, gx = x / u;
+      const band = Math.floor((gy - 3) / 2.5);
+      const inBand = gy >= 3 && gy < 13 && (gy - 3) % 2.5 < 1.3 && band >= 0 && band < 4;
+      if (inBand && gx >= 2 && gx < 2 + [5, 4, 5.5, 3][band]) col = [200, 220, 240];
+      if (inBand && gx >= 8.5 && gx < 8.5 + [5, 5.5, 4, 5][band]) col = [255, 204, 77];
+      const o = row + 1 + x * 4;
+      raw[o] = col[0]; raw[o + 1] = col[1]; raw[o + 2] = col[2]; raw[o + 3] = 255;
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+}
+
+function main() {
+  const a = locateAssets();
+  fs.rmSync(DIST, { recursive: true, force: true });
+  copyDir(SRC, DIST);
+  const vendor = path.join(DIST, 'vendor');
+  fs.mkdirSync(vendor, { recursive: true });
+  fs.copyFileSync(a.tsJs, path.join(vendor, 'web-tree-sitter.js'));
+  fs.copyFileSync(a.tsWasm, path.join(vendor, path.basename(a.tsWasm)));
+  for (const [lang, file] of Object.entries(a.grammars)) fs.copyFileSync(file, path.join(vendor, `tree-sitter-${lang}.wasm`));
+  fs.copyFileSync(a.fflate, path.join(vendor, 'fflate.js'));
+
+  const lic = path.join(DIST, 'licenses');
+  fs.mkdirSync(lic, { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(lic, 'LICENSE-app.txt'));
+  fs.copyFileSync(path.join(ROOT, 'THIRD_PARTY_LICENSES.md'), path.join(lic, 'THIRD_PARTY_LICENSES.md'));
+  for (const l of a.licenses) if (l.file) fs.copyFileSync(l.file, path.join(lic, `LICENSE-${l.name}.txt`));
+
+  const icons = path.join(DIST, 'icons');
+  fs.mkdirSync(icons, { recursive: true });
+  for (const s of [180, 192, 512]) fs.writeFileSync(path.join(icons, `icon-${s}.png`), makeIcon(s));
+
+  const files = listFiles(DIST).filter((f) => f !== 'sw.js');
+  const hash = crypto.createHash('sha256');
+  let total = 0;
+  for (const f of files) { const b = fs.readFileSync(path.join(DIST, f)); hash.update(f); hash.update(b); total += b.length; }
+  const swSrc = fs.readFileSync(path.join(SRC, 'sw.js'), 'utf8');
+  hash.update(swSrc);
+  const version = hash.digest('hex').slice(0, 16);
+  const assets = ['./'].concat(files.map((f) => './' + f));
+  const sw = swSrc.replace('__VERSION__', version).replace(/\/\*__ASSETS__\*\/\s*\[\]/, JSON.stringify(assets));
+  if (sw === swSrc) throw new Error('sw.js のプレースホルダ置換に失敗しました');
+  fs.writeFileSync(path.join(DIST, 'sw.js'), sw);
+  console.log(`build ok: ${files.length + 1} files, ${(total / 1024).toFixed(0)} KiB, version ${version}`);
+}
+
+main();
+<<<END FILE>>>
+<<<FILE scripts/serve.mjs>>>
+// dist を配信するローカル専用の静的サーバー（外部通信なし）。
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT } from './assets.mjs';
+
+const DIST = path.join(ROOT, 'dist');
+const PORT = Number(process.env.PORT || 8080);
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.wasm': 'application/wasm', '.png': 'image/png', '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8',
+};
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+if (!fs.existsSync(path.join(DIST, 'index.html'))) {
+  console.error('dist がありません。先に npm run build を実行してください。');
+  process.exit(1);
+}
+
+http.createServer((req, res) => {
+  let p;
+  try { p = decodeURIComponent((req.url || '/').split('?')[0]); } catch { p = '/'; }
+  if (p.endsWith('/')) p += 'index.html';
+  const file = path.normalize(path.join(DIST, p));
+  if (!file.startsWith(DIST + path.sep) || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(403); res.end('forbidden'); return; }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('not found'); return; }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
+      'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache',
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  });
+}).listen(PORT, '127.0.0.1', () => console.log(`serving dist at http://127.0.0.1:${PORT}/`));
+<<<END FILE>>>
+<<<FILE src/manifest.webmanifest>>>
+{
+  "name": "コードが読める君",
+  "short_name": "読める君",
+  "description": "コードに日本語の行字幕を付ける、端末内で完結する読解補助具",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#12355b",
+  "theme_color": "#12355b",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
+<<<END FILE>>>
+<<<FILE src/sw.js>>>
+// Service Worker: ビルド時に列挙したアプリ資産だけを事前キャッシュする。
+// 入力コード・解析結果・検索語は扱わない（それらはネットワークにもキャッシュにも流れない）。
+const VERSION = '__VERSION__';
+const ASSETS = /*__ASSETS__*/[];
+const CACHE = 'yomeru-' + VERSION;
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('yomeru-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const hit = (await cache.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? await cache.match('./index.html') : null);
+    if (hit) return hit;
+    return fetch(req);
+  })());
+});
+
+self.addEventListener('message', (e) => {
+  if (e.data === 'version' && e.source) e.source.postMessage({ swVersion: VERSION, assets: ASSETS.length });
+});
+<<<END FILE>>>
+<<<FILE src/index.html>>>
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#12355b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="読める君">
+<meta name="format-detection" content="telephone=no">
+<title>コードが読める君</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="bar">
+  <h1>コードが読める君</h1>
+  <nav class="nav" aria-label="主な操作">
+    <button type="button" id="btn-input">入力</button>
+    <button type="button" id="btn-overview">概要</button>
+    <button type="button" id="btn-search">検索</button>
+    <button type="button" id="btn-files">ファイル</button>
+    <button type="button" id="btn-settings">設定</button>
+    <button type="button" id="btn-clear" class="danger">消去</button>
+  </nav>
+</header>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+<div id="busy" class="busy" hidden>
+  <span id="busy-text">解析中…</span>
+  <button type="button" id="btn-cancel">取消</button>
+</div>
+<main>
+  <section id="view-input" class="view">
+    <p class="lead">コードを貼り付けるか、端末内のファイル／ZIP を選んでください。コードは端末の外へ送信されず、保存もされません。実行もしません。</p>
+    <label class="lbl" for="src-text">コード（貼り付け）</label>
+    <textarea id="src-text" rows="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ここにコードを貼り付け"></textarea>
+    <div class="formrow">
+      <label class="lbl" for="lang-select">言語</label>
+      <select id="lang-select">
+        <option value="">自動判定</option>
+        <option value="java">Java</option>
+        <option value="javascript">JavaScript</option>
+        <option value="python">Python</option>
+        <option value="typescript">TypeScript（近似）</option>
+        <option value="sql">SQL（簡易）</option>
+        <option value="html">HTML（簡易）</option>
+        <option value="css">CSS（簡易）</option>
+      </select>
+      <button type="button" id="btn-analyze" class="primary">字幕を付ける</button>
+    </div>
+    <div class="formrow">
+      <label class="lbl" for="file-input">ファイル／ZIP</label>
+      <input type="file" id="file-input">
+    </div>
+    <div class="formrow">
+      <button type="button" id="btn-sample">サンプルを入れる</button>
+      <span id="offline-state" class="muted"></span>
+    </div>
+    <p class="muted small">確度表示: <span class="badge c-confirmed">確</span>構文や解決済み定義に根拠あり　<span class="badge c-guess">推</span>推測　<span class="badge c-unknown">不</span>情報不足・未対応</p>
+  </section>
+  <section id="view-reader" class="view" hidden>
+    <div class="fileinfo">
+      <div id="file-title" class="ftitle"></div>
+      <div class="formrow tight">
+        <select id="lang-override" aria-label="言語の手動訂正">
+          <option value="">自動判定</option>
+          <option value="java">Java</option>
+          <option value="javascript">JavaScript</option>
+          <option value="python">Python</option>
+          <option value="typescript">TypeScript（近似）</option>
+          <option value="sql">SQL（簡易）</option>
+          <option value="html">HTML（簡易）</option>
+          <option value="css">CSS（簡易）</option>
+        </select>
+        <span id="det-info" class="muted small"></span>
+      </div>
+      <div id="stats" class="muted small"></div>
+      <div id="warn" class="warn" hidden></div>
+    </div>
+    <div class="colhead"><span>行</span><span>原文</span><span>日本語の説明（行をタップで根拠・識別子）</span></div>
+    <div id="rows" class="rows" data-wrap="wrap" data-size="m"></div>
+  </section>
+</main>
+<aside id="panel" class="panel" hidden aria-label="詳細パネル">
+  <div class="panelhead">
+    <strong id="panel-title"></strong>
+    <button type="button" id="panel-close">閉じる</button>
+  </div>
+  <div id="panel-body" class="panelbody"></div>
+</aside>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
+<<<END FILE>>>
+<<<FILE src/styles.css>>>
+:root {
+  --bg: #f7f8fa; --fg: #1b2430; --mut: #5d6b7a; --line: #d9dee5; --accent: #12355b; --sub: #fffbea;
+  --ok: #1f7a3d; --guess: #a35a00; --unk: #9a1f2b; --codew: 50%; --fs: 12px;
+  --sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font-family: var(--sans); color: var(--fg); background: var(--bg); font-size: 14px; line-height: 1.5; }
+button, select, input, textarea { font: inherit; }
+button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 6px 8px; min-height: 34px; color: var(--fg); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.danger { color: var(--unk); }
+button.link { border: none; background: none; color: #0b5cad; text-decoration: underline; padding: 2px 4px; min-height: 28px; }
+.bar { position: sticky; top: 0; z-index: 5; background: var(--accent); color: #fff; padding: calc(4px + env(safe-area-inset-top)) 6px 4px; }
+.bar h1 { font-size: 14px; margin: 0 2px 4px; }
+.nav { display: flex; gap: 4px; overflow-x: auto; }
+.nav button { flex: 1 0 auto; padding: 4px 6px; font-size: 12px; min-height: 30px; }
+.status { padding: 4px 8px; font-size: 12px; min-height: 0; }
+.status.err { background: #fde8ea; color: var(--unk); }
+.status.ok { background: #e8f5ec; color: var(--ok); }
+.busy { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: #fff3cd; font-size: 13px; }
+.busy[hidden], .view[hidden], .panel[hidden], .warn[hidden] { display: none; }
+.view { padding: 8px; }
+.lead { margin: 0 0 8px; font-size: 13px; }
+.lbl { display: block; font-size: 12px; color: var(--mut); margin: 6px 0 2px; }
+textarea { width: 100%; font-family: var(--mono); font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 6px; background: #fff; }
+.formrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.formrow.tight { margin: 2px 0; }
+.formrow .lbl { margin: 0; }
+select { min-height: 34px; border: 1px solid var(--line); border-radius: 6px; background: #fff; max-width: 100%; }
+input[type="file"] { max-width: 100%; font-size: 12px; }
+.muted { color: var(--mut); }
+.small { font-size: 11px; }
+.fileinfo { padding: 0 0 4px; }
+.ftitle { font-weight: 600; font-size: 13px; word-break: break-all; }
+.warn { background: #fff3cd; border: 1px solid #e6c766; border-radius: 6px; padding: 4px 6px; font-size: 12px; margin-top: 4px; white-space: pre-wrap; }
+#view-reader { padding: 6px 0 40vh; }
+#view-reader .fileinfo { padding: 0 6px 4px; }
+.colhead, .row { display: grid; grid-template-columns: 2.4em var(--codew) 1fr; }
+.colhead { font-size: 10px; color: var(--mut); border-bottom: 1px solid var(--line); background: #eef1f5; position: sticky; top: 62px; z-index: 2; }
+.colhead span { padding: 1px 3px; }
+.rows { font-size: var(--fs); }
+.rows[data-size="s"] { --fs: 10px; }
+.rows[data-size="m"] { --fs: 12px; }
+.rows[data-size="l"] { --fs: 14px; }
+.row { border-bottom: 1px solid #eceff3; background: #fff; }
+.row.hit { outline: 2px solid #f0a500; outline-offset: -2px; }
+.row.err .src { background: #fdeef0; }
+.ln { text-align: right; padding: 1px 3px; color: var(--mut); font-family: var(--mono); font-size: 0.85em; user-select: none; background: #f1f3f6; }
+.src { margin: 0; padding: 1px 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; border-right: 1px solid var(--line); min-width: 0; tab-size: 2; }
+.rows[data-wrap="scroll"] .src { white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; -webkit-overflow-scrolling: touch; }
+.sub { padding: 1px 4px; background: var(--sub); min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.row.k-blank .sub, .row.k-cont .sub, .row.k-close .sub, .row.k-comment .sub { color: var(--mut); background: #fafbfc; }
+.badge { display: inline-block; min-width: 1.4em; text-align: center; font-size: 0.8em; border-radius: 3px; padding: 0 2px; margin-right: 3px; color: #fff; }
+.badge.c-confirmed { background: var(--ok); }
+.badge.c-guess { background: var(--guess); }
+.badge.c-unknown { background: var(--unk); }
+.panel { position: fixed; left: 0; right: 0; bottom: 0; max-height: 62vh; background: #fff; border-top: 2px solid var(--accent); z-index: 10; display: flex; flex-direction: column; box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2); padding-bottom: env(safe-area-inset-bottom); }
+.panelhead { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; background: #eef1f5; }
+.panelbody { overflow-y: auto; padding: 6px 8px 12px; font-size: 13px; -webkit-overflow-scrolling: touch; }
+.panelbody h3 { font-size: 13px; margin: 10px 0 4px; border-left: 3px solid var(--accent); padding-left: 5px; }
+.panelbody ul { margin: 2px 0; padding-left: 1.1em; }
+.panelbody li { margin: 2px 0; overflow-wrap: anywhere; }
+.panelbody pre { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: #f4f6f8; padding: 4px; border-radius: 4px; margin: 4px 0; }
+.panelbody input[type="search"] { width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.tag { display: inline-block; font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; margin: 0 3px 2px 0; background: #f4f6f8; }
+.indent1 { margin-left: 1em; } .indent2 { margin-left: 2em; } .indent3 { margin-left: 3em; }
+@media (min-width: 700px) {
+  body { font-size: 15px; }
+  .rows[data-size="m"] { --fs: 13px; }
+  .colhead { top: 66px; }
+  .panel { left: auto; width: 440px; top: 70px; bottom: 0; max-height: none; border-left: 2px solid var(--accent); }
+}
+<<<END FILE>>>
+<<<FILE src/core/limits.js>>>
+// 入力上限（Q03 の提案値。iPhone 実測による確定は未実施）。
+export const LIMITS = Object.freeze({
+  maxTextChars: 600000,
+  maxLines: 12000,
+  zipMaxBytes: 25 * 1024 * 1024,
+  zipMaxEntries: 3000,
+  zipMaxTotalBytes: 60 * 1024 * 1024,
+  zipMaxFileBytes: 2 * 1024 * 1024,
+  zipMaxPathLen: 400,
+  indexMaxFiles: 400,
+  indexMaxFileChars: 300000,
+  analyzeTimeoutMs: 30000,
+  zipTimeoutMs: 120000,
+  searchMaxResults: 80,
+});
+<<<END FILE>>>
+<<<FILE src/core/detect.js>>>
+// 言語の自動判定。拡張子があれば優先し、なければ特徴量で採点する。断定できない場合は low / none を返す。
+export const LANG_LABELS = {
+  java: 'Java', javascript: 'JavaScript', python: 'Python', typescript: 'TypeScript（近似）',
+  sql: 'SQL（簡易）', html: 'HTML（簡易）', css: 'CSS（簡易）', unknown: '不明',
+};
+
+export const EXT = {
+  java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', py: 'python', pyw: 'python',
+  ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'typescript', html: 'html', htm: 'html', css: 'css', sql: 'sql',
+};
+
+const RULES = [
+  ['java', /^\s*(public|private|protected)\s+(static\s+)?(final\s+)?(class|interface|enum|void|int|String|boolean)\b/m, 4],
+  ['java', /\bSystem\.(out|err)\.print/, 4],
+  ['java', /^\s*import\s+javax?\.[\w.*]+\s*;/m, 5],
+  ['java', /^\s*package\s+[\w.]+\s*;/m, 4],
+  ['java', /\b(String|int|boolean|double|long|List<[\w<>, ]+>)\s+\w+\s*(=|;)/, 2],
+  ['javascript', /\b(const|let|var)\s+[\w$]+\s*=/, 3],
+  ['javascript', /\bfunction\s*[\w$]*\s*\(/, 3],
+  ['javascript', /=>\s*[{(\w]/, 3],
+  ['javascript', /\bconsole\.(log|error|warn)\s*\(/, 4],
+  ['javascript', /\b(require\s*\(|module\.exports|export\s+(default|const|function|class)\b)/, 4],
+  ['javascript', /^\s*import\s+[\w${}*, ]+\s+from\s+['"]/m, 4],
+  ['javascript', /===|!==/, 2],
+  ['javascript', /\bdocument\.|\bwindow\./, 2],
+  ['python', /^\s*def\s+\w+\s*\(.*\)\s*(->\s*[\w\[\], .]+)?\s*:\s*(#.*)?$/m, 5],
+  ['python', /^\s*(from\s+[\w.]+\s+)?import\s+[\w., *]+(\s+as\s+\w+)?\s*$/m, 4],
+  ['python', /^\s*(if|elif|else|for|while|with|class|try|except)\b[^{;]*:\s*(#.*)?$/m, 3],
+  ['python', /\bprint\s*\(/, 2],
+  ['python', /\b(self|None|True|False|elif)\b/, 2],
+  ['typescript', /^\s*(export\s+)?(interface|type)\s+\w+\s*(=|\{|<)/m, 3],
+  ['typescript', /[\w)\]]\s*:\s*(string|number|boolean|void|any|unknown)\b/, 4],
+  ['html', /<!DOCTYPE\s+html|<html[\s>]|<\/(div|body|head|p|span|a|ul|li|script|h[1-6])>/i, 6],
+  ['css', /^\s*[\w-]+\s*:\s*[^;{}]+;\s*$/m, 2],
+  ['css', /^\s*@(media|import|font-face|keyframes)\b/m, 3],
+  ['css', /^\s*[.#*]?[\w-]+([\s,>+~.#:]+[\w-]+)*\s*\{\s*$/m, 3],
+  ['sql', /^\s*(SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+(TABLE|INDEX|VIEW)|ALTER\s+TABLE|DROP\s+TABLE)\b/im, 5],
+  ['sql', /\b(FROM|WHERE|GROUP\s+BY|ORDER\s+BY|JOIN)\b/, 1],
+];
+
+export function langFromPath(path) {
+  const m = /\.([A-Za-z0-9]+)$/.exec(path || '');
+  return m ? EXT[m[1].toLowerCase()] || null : null;
+}
+
+export function detectLanguage(path, text) {
+  const byExt = langFromPath(path);
+  if (byExt) return { lang: byExt, confidence: 'high', method: '拡張子', candidates: [{ lang: byExt, score: 10 }] };
+  const sample = String(text || '').slice(0, 20000);
+  const scores = {};
+  for (const [lang, re, w] of RULES) if (re.test(sample)) scores[lang] = (scores[lang] || 0) + w;
+  if ((scores.typescript || 0) >= 4) scores.typescript += scores.javascript || 0;
+  const candidates = Object.entries(scores).map(([lang, score]) => ({ lang, score })).sort((a, b) => b.score - a.score);
+  if (!candidates.length) return { lang: null, confidence: 'none', method: '特徴量', candidates };
+  const top = candidates[0], second = candidates[1];
+  const high = top.score >= 5 && (!second || top.score >= second.score * 2);
+  return { lang: top.lang, confidence: high ? 'high' : 'low', method: '特徴量', candidates };
+}
+<<<END FILE>>>
+<<<FILE src/core/identifiers.js>>>
+// 識別子の分割と単語・略語辞書。ここで得られる読みは命名からの「推測」であり、確定情報ではない。
+const parse = (s) => new Map(s.split(',').map((x) => { const i = x.indexOf(':'); return [x.slice(0, i), x.slice(i + 1)]; }));
+
+export const WORDS = parse('get:取得する,set:設定する,is:〜かどうか,has:〜を持つか,can:〜できるか,add:追加する,remove:削除する,delete:削除する,create:作成する,make:作る,build:組み立てる,update:更新する,find:探す,search:検索する,load:読み込む,save:保存する,read:読む,write:書く,open:開く,close:閉じる,send:送る,receive:受け取る,parse:解析する,format:整形する,convert:変換する,calculate:計算する,compute:計算する,check:確認する,validate:検証する,handle:処理する,process:処理する,run:実行する,execute:実行する,start:開始する,stop:停止する,reset:リセットする,clear:消去する,show:表示する,hide:隠す,render:描画する,print:出力する,sort:並べ替える,filter:絞り込む,map:対応付け／マップ,merge:結合する,split:分割する,join:連結する,copy:複製する,move:移動する,fetch:取得する,click:クリック,change:変更,select:選択,submit:送信,toggle:切り替える,enable:有効にする,disable:無効にする,count:個数,user:ユーザー,name:名前,list:リスト,array:配列,item:項目,items:項目（複数）,element:要素,index:位置（添字）,total:合計,sum:合計,size:大きさ,length:長さ,max:最大,min:最小,average:平均,value:値,key:キー,data:データ,result:結果,error:エラー,message:メッセージ,text:テキスト,string:文字列,number:数値,file:ファイル,path:パス,url:URL,date:日付,time:時刻,price:価格,amount:数量・金額,order:注文／順序,account:口座・アカウント,balance:残高,email:メール,password:パスワード,input:入力,output:出力,request:リクエスト,response:レスポンス,config:設定,option:オプション,options:オプション（複数）,flag:フラグ,status:状態,state:状態,type:種類・型,mode:モード,first:最初,last:最後,next:次,current:現在の,new:新しい,old:古い,all:すべて,by:〜で,to:〜へ,from:〜から,of:〜の,with:〜付き,and:と,or:または,not:〜でない,on:〜のとき,in:〜の中,for:〜用,main:主処理,test:テスト,handler:処理係,listener:監視係,manager:管理係,service:サービス,controller:制御係,model:モデル,view:表示,page:ページ,button:ボタン,form:フォーム,table:表,line:行,word:単語,char:文字,code:コード,token:トークン,node:ノード,tree:木,parent:親,child:子,children:子（複数）,left:左,right:右,top:上,bottom:下,width:幅,height:高さ,color:色,image:画像,cart:カート,product:商品,customer:顧客,stock:在庫,score:点数,level:レベル,player:プレイヤー,game:ゲーム,timer:タイマー,cache:キャッシュ,queue:待ち行列,stack:スタック,buffer:バッファ,stream:ストリーム,reader:読み取り係,writer:書き込み係,parser:解析器,builder:組み立て係,factory:生成係,helper:補助,default:既定,empty:空,valid:有効,invalid:無効,active:有効中,visible:表示中,done:完了,ready:準備完了,success:成功,fail:失敗,retry:再試行,limit:上限,offset:開始位置,start_:開始,end:終了,begin:開始,source:元,target:対象,origin:原点,title:題名,content:内容,body:本体,header:ヘッダー,footer:フッター,id:識別子');
+
+export const ABBR = parse('i:ループカウンタ（慣習）,j:ループカウンタ（慣習）,k:ループカウンタ／キー,n:個数（number）,m:個数／マップ,e:例外（exception）／イベント（event）／要素（element）,err:エラー（error）,ex:例外（exception）,exc:例外（exception）,cnt:個数（count）,idx:位置（index）,len:長さ（length）,num:数（number）,str:文字列（string）,msg:メッセージ（message）,btn:ボタン（button）,img:画像（image）,cfg:設定（config）,conf:設定（config）,ctx:文脈（context）,req:リクエスト（request）,res:レスポンス（response）／結果（result）,resp:レスポンス（response）,db:データベース,tmp:一時的（temporary）,temp:一時的（temporary）／温度（temperature）,val:値（value）,arg:引数（argument）,args:引数（複数）,kwargs:キーワード引数（複数）,param:引数（parameter）

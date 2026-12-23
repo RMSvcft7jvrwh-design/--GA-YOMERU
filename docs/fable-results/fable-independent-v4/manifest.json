@@ -1,0 +1,38 @@
+{
+  "encoding": "gzip+base64-chunks",
+  "parts": [
+    {
+      "name": "part-000.txt",
+      "sha256": "317f8d3b7e84e4438b28baa6cf825988f54bcc6cb44166fa06263403952a8ec2",
+      "bytes": 12000
+    },
+    {
+      "name": "part-001.txt",
+      "sha256": "cc30d16290e41d9ba6b4f0b85d2a3165f3c65fa023957cb11e3ec3700da3ff4a",
+      "bytes": 12000
+    },
+    {
+      "name": "part-002.txt",
+      "sha256": "66afcbad914e12d891756b7baee4bfbad0fe804adc9c38e666b74c078bb4bea0",
+      "bytes": 12000
+    },
+    {
+      "name": "part-003.txt",
+      "sha256": "42d374a57485fcc0616be7d0f208c85467c1d910fbd6400680ca42c12c4e70a8",
+      "bytes": 12000
+    },
+    {
+      "name": "part-004.txt",
+      "sha256": "9c44da6cf6b9e4afbe03822e38671b8f1ed999cc51b916eb5c04bdb652db8402",
+      "bytes": 7844
+    }
+  ],
+  "canonical_sha256": "6f4653c9b9c04c62a2bafd2873bd844f4113bf5a7b030d8fc2bfde242ef3f3eb",
+  "compressed_sha256": "b051920ad0aa7385e8d9810f1542dae9825c5d33c7f24c5688a6e78fd4d554f7",
+  "visible_sha256": "6339027225b722afc206eddf32118ffe8b849acb4d1031c04c3b0e042b801002",
+  "usage": {
+    "input_tokens": 106961,
+    "output_tokens": 59287
+  },
+  "stop_reason": "end_turn"
+}

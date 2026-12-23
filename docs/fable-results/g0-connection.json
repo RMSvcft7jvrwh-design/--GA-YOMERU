@@ -1,0 +1,10 @@
+{
+  "model": "claude-fable-5-2",
+  "text": "G0_OK",
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 35,
+    "output_tokens": 7
+  },
+  "actual_microusd": 560
+}

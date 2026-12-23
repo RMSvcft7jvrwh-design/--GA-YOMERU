@@ -1,0 +1,343 @@
+ssigned = kw !== 'const' && (this.assigns.get(name) || 0) > 0;
+        if (v && v.type === 'call_expression' && F(v, 'function') && F(v, 'function').text === 'require' && nm.type === 'identifier') {
+          const a = named(F(v, 'arguments'))[0];
+          if (a) { const mod = a.text.replace(/^['"`]|['"`]$/g, ''); this.importNames.set(name, { module: mod, member: '*', kind: 'namespace', line }); this.imports.push({ local: name, module: mod, member: '*', line }); }
+        }
+      }
+      if (nm.type === 'identifier') this.declVar(name, ty, line, isField ? 'field' : 'var', reassigned);
+      else for (const id of idents(nm)) this.declVar(id, null, line, 'var');
+      if (v) {
+        // 右辺そのものが関数式のときだけ、変数名を関数値の名前として渡す。呼び出し式などの内側にある無名関数へは渡さない。
+        this.pendingName = nm.type === 'identifier' && FUNCS.has(v.type) ? name : null;
+        const vt = this.ex(v); this.pendingName = null;
+        out.push(`${head} を宣言し、${vt} で初期化する`);
+      } else out.push(`${head} を宣言する（初期値の指定なし）`);
+    }
+    return out.join('。') || clip(n.text, 60);
+  }
+  assignText(c) {
+    const S = this.spec, left = F(c, 'left'), right = F(c, 'right');
+    const op = F(c, 'operator') ? F(c, 'operator').text : '=';
+    if (!left) return clip(c.text, 60);
+    if (!right) { const ty = F(c, 'type'); return `${this.ex(left)} の型を ${ty ? clip(ty.text, 24) : '?'} と注記する（値は代入しない）`; }
+    const line = c.startPosition.row + 1;
+    if (op === '=') {
+      if (left.type === 'identifier' && S.id === 'python' && !this.late) {
+        const scope = this.scopes[this.scopes.length - 1];
+        if (!scope.has(left.text)) this.declVar(left.text, this.valueType(right), line, 'var', (this.assigns.get(left.text) || 0) > 1);
+      } else if (MEMBER.has(left.type) && this.isSelf(F(left, 'object'))) {
+        const p = F(left, 'property') || F(left, 'attribute') || F(left, 'field');
+        if (p && S.id !== 'java') {
+          const vt = this.valueType(right);
+          if (this.memberTypes.has(p.text)) { const old = this.memberTypes.get(p.text); if (!old || !vt || old.owner !== vt.owner) this.memberTypes.set(p.text, null); }
+          else this.memberTypes.set(p.text, vt ? { ...vt, line } : null);
+        }
+      }
+      const lt = left.type === 'identifier' ? `変数 ${left.text}` : this.ex(left);
+      this.pendingName = left.type === 'identifier' && FUNCS.has(right.type) ? left.text : null;
+      const rt = this.ex(right); this.pendingName = null;
+      return `${lt} に ${rt} を代入する`;
+    }
+    const lt = this.ex(left), rt = this.ex(right);
+    switch (op) {
+      case '+=': return `${lt} に ${rt} を加える（足した結果を入れ直す。文字列やリストなら連結）`;
+      case '-=': return `${lt} から ${rt} を引く（結果を入れ直す）`;
+      case '*=': return `${lt} に ${rt} を掛ける（結果を入れ直す）`;
+      case '/=': return `${lt} を ${rt} で割る（結果を入れ直す）`;
+      case '%=': return `${lt} を ${rt} で割った余りにする`;
+      default: return `${lt} を演算 ${op} で更新する（右辺: ${rt}）`;
+    }
+  }
+  stmtText(c) {
+    if (!c) return '（空の文）';
+    switch (c.type) {
+      case 'assignment_expression': case 'augmented_assignment_expression': case 'assignment': case 'augmented_assignment':
+        return this.assignText(c);
+      case 'update_expression': return this.ex(c);
+      case 'call_expression': case 'call': case 'method_invocation': case 'new_expression': case 'object_creation_expression':
+        return this.call(c).verb;
+      case 'await_expression': case 'await': {
+        const x = named(c)[0];
+        return x && CALLS.has(x.type) ? `${this.call(x).verb}。その完了を待つ（await）` : `${this.ex(x)} の完了を待つ（await）`;
+      }
+      case 'yield': case 'yield_expression': { const x = named(c)[0]; return `${x ? this.ex(x) : '値なし'} を呼び出し元へ 1 つ渡して一時停止する（yield）`; }
+      case 'string': case 'concatenated_string':
+        if (this.spec.id === 'python') return 'ドキュメント文字列などの文字列だけの文（説明文。処理には影響しない）';
+        return /use strict/.test(c.text) ? '厳格モード（strict mode）を有効にする指定' : `文字列 ${clip(c.text, 24)} だけの文（処理には影響しない）`;
+      case 'parenthesized_expression': return this.stmtText(named(c)[0]);
+      default: return `式 ${this.ex(c)} を評価する（結果は使われない）`;
+    }
+  }
+  inline(n) {
+    if (!n || n.type === 'empty_statement') return '';
+    if (/declaration$/.test(n.type)) return this.declText(n);
+    if (n.type === 'expression_statement') return this.stmtText(named(n)[0]);
+    return this.stmtText(n);
+  }
+  hExpr(n) {
+    const c = named(n)[0];
+    if (c && this.spec.handlers[c.type]) { this.walk(c); return; }
+    this.say(n, this.stmtText(c));
+  }
+  hIf(n, elif, custom) {
+    this.count('if');
+    const cq = F(n, 'consequence');
+    const txt = custom || `${elif ? 'そうでなく、もし' : 'もし'}「${this.cond(F(n, 'condition'))}」なら、次を実行する`;
+    this.sayRow(n.startPosition.row, txt, (cq || n).endPosition.row);
+    this.walk(cq);
+    for (const a of kids(n)) {
+      if (a.type === 'elif_clause') {
+        this.sayRow(a.startPosition.row, `そうでなく、もし「${this.cond(F(a, 'condition'))}」なら、次を実行する`, a.endPosition.row);
+        this.walk(F(a, 'consequence'));
+      } else if (a.type === 'else_clause') this.elseOf(a.startPosition.row, F(a, 'body') || named(a)[0], n);
+    }
+    const alt = F(n, 'alternative');
+    if (alt && alt.type !== 'else_clause' && alt.type !== 'elif_clause') {
+      const tok = kids(n).find((k) => k.type === 'else');
+      this.elseOf((tok || alt).startPosition.row, alt, n);
+    }
+  }
+  elseOf(row, inner, n) {
+    if (inner && inner.type === 'if_statement') { this.hIf(inner, true); return; }
+    this.sayRow(row, `そうでなければ（L${n.startPosition.row + 1} の条件が成り立たない場合）、次を実行する`, inner ? inner.endPosition.row : row);
+    this.walk(inner);
+  }
+  hFor(n) {
+    const init = F(n, 'init') || F(n, 'initializer'), c = F(n, 'condition'), u = F(n, 'update') || F(n, 'increment');
+    const it = this.inline(init);
+    const hasC = c && c.type !== 'empty_statement';
+    const ct = hasC ? this.cond(c) : '';
+    const ut = u ? this.inline(u) : '';
+    this.count('loop');
+    this.say(n, `繰り返し（for）: ${it ? `最初に「${it}」。` : ''}${hasC ? `「${ct}」が成り立つ間くり返す` : '終了条件なしでくり返す'}${ut ? `。各回の終わりに「${ut}」` : ''}`);
+    this.walk(F(n, 'body'));
+  }
+  hForEach(n) {
+    const left = F(n, 'left') || F(n, 'name'), right = F(n, 'right') || F(n, 'value');
+    const isIn = this.spec.id === 'javascript' && F(n, 'operator') && F(n, 'operator').text === 'in';
+    const r = this.ex(right);
+    const line = n.startPosition.row + 1;
+    for (const id of left && left.type === 'identifier' ? [left.text] : idents(left)) this.declVar(id, null, line, 'var');
+    this.count('loop');
+    const lt = left ? clip(left.text, 24) : '?';
+    this.say(n, isIn ? `${r} のキー（プロパティ名）を 1 つずつ ${lt} に取り出して繰り返す` : `${r} の要素を先頭から 1 つずつ ${lt} に取り出して繰り返す`);
+    this.walk(F(n, 'body'));
+    const alt = F(n, 'alternative');
+    if (alt) this.walk(alt);
+  }
+  hWhile(n) {
+    this.count('loop');
+    this.say(n, `「${this.cond(F(n, 'condition'))}」が成り立つ間、次をくり返す`);
+    this.walk(F(n, 'body'));
+    const alt = F(n, 'alternative');
+    if (alt) this.walk(alt);
+  }
+  hDo(n) {
+    this.count('loop');
+    const c = F(n, 'condition');
+    const ct = this.cond(c);
+    this.say(n, `まず 1 回実行し、その後は「${ct}」が成り立つ間くり返す（do-while）`);
+    this.walk(F(n, 'body'));
+    if (c && c.startPosition.row !== n.startPosition.row && !this.caps[c.startPosition.row]) this.sayRow(c.startPosition.row, `「${ct}」が成り立てば L${n.startPosition.row + 1} に戻ってくり返す`);
+  }
+  hReturn(n) {
+    const v = named(n)[0];
+    this.say(n, v ? `${this.ex(v)} を呼び出し元に返して、この関数の処理を終える` : 'この関数の処理を終えて呼び出し元に戻る（戻り値なし）');
+  }
+  hBreak(n) { this.say(n, '今の繰り返し（または switch）をここで抜ける'); }
+  hContinue(n) { this.say(n, '今の回の残りを飛ばして、繰り返しの次の回へ進む'); }
+  hThrow(n) {
+    const v = named(n)[0];
+    this.say(n, v ? `例外 ${this.ex(v)} を投げる（ここで処理を中断し、呼び出し元の例外処理へ移る）` : '捕まえている例外をそのまま投げ直す');
+  }
+  hTry(n) {
+    this.count('try');
+    const res = F(n, 'resources');
+    const body = F(n, 'body');
+    this.sayRow(n.startPosition.row, res ? `リソース ${clip(res.text, 40)} を用意して次を試す（終了時に自動で閉じる。例外が起きたら catch へ）` : '次の処理を試す（例外が起きたら下の catch / except の処理へ移る）', (body || n).endPosition.row);
+    this.walk(body);
+    for (const c of kids(n)) {
+      if (c.type === 'catch_clause') {
+        const p = F(c, 'parameter') || named(c).find((x) => x.type === 'catch_formal_parameter');
+        const pn = p ? (F(p, 'name') ? F(p, 'name').text : firstIdent(p)) : null;
+        this.sayRow(c.startPosition.row, `上の処理で例外が起きた場合の処理${p ? `（例外を ${clip(p.text, 30)} として受け取る）` : ''}`, c.endPosition.row);
+        this.scopes.push(new Map());
+        if (pn) this.declVar(pn, null, c.startPosition.row + 1, 'param');
+        this.walk(F(c, 'body') || named(c).find((x) => BLOCKS.has(x.type)));
+        this.scopes.pop();
+      } else if (c.type === 'except_clause') {
+        const hdr = clip((c.text.split('\n')[0] || '').replace(/^except\s*/, '').replace(/:\s*(#.*)?$/, ''), 40);
+        this.sayRow(c.startPosition.row, hdr ? `上の処理で例外 ${hdr} が起きた場合の処理` : '上の処理でどの例外が起きた場合にも行う処理', c.endPosition.row);
+        for (const b of named(c)) if (b.type === 'block') this.walk(b);
+      } else if (c.type === 'finally_clause') {
+        this.sayRow(c.startPosition.row, '例外の有無にかかわらず、最後に必ず実行する処理（finally）', c.endPosition.row);
+        for (const b of named(c)) this.walk(b);
+      } else if (c.type === 'else_clause') {
+        this.sayRow(c.startPosition.row, '例外が起きなかった場合に実行する処理（else）', c.endPosition.row);
+        this.walk(F(c, 'body') || named(c)[0]);
+      }
+    }
+  }
+  hSwitch(n) {
+    this.count('switch');
+    const v = F(n, 'value') || F(n, 'condition');
+    this.say(n, `${this.cond(v)} の値によって処理を分ける（switch）`);
+    for (const c of named(F(n, 'body'))) {
+      let label, rest;
+      if (c.type === 'switch_case') { const val = F(c, 'value'); label = `値が ${this.ex(val)} の場合`; rest = named(c).filter((x) => !val || x.startIndex !== val.startIndex); }
+      else if (c.type === 'switch_default') { label = 'どの場合にも当てはまらないとき（default）'; rest = named(c); }
+      else if (c.type === 'switch_block_statement_group' || c.type === 'switch_rule') {
+        const labs = named(c).filter((x) => x.type === 'switch_label');
+        const lt = labs.map((x) => x.text).join(' ');
+        label = /\bdefault\b/.test(lt) ? 'どの場合にも当てはまらないとき（default）' : `値が ${clip(lt.replace(/\bcase\b/g, '').replace(/[:>\-\s]+$/, ''), 30)} の場合`;
+        rest = named(c).filter((x) => x.type !== 'switch_label');
+      } else { this.walk(c); continue; }
+      this.sayRow(c.startPosition.row, label);
+      for (const s of rest) this.walk(s);
+    }
+  }
+
+  // ---- 後段: オブジェクトの項目行・メソッドチェーンの継続行（スコープ外なので推測以下）----
+  latePass() {
+    this.late = true;
+    for (const p of this.pairs) {
+      const row = p.startPosition.row;
+      if (this.caps[row] || row >= this.lineCount) continue;
+      const k = F(p, 'key'), v = F(p, 'value');
+      if (!k || !v) continue;
+      this.cur = { rank: 0, ev: [] };
+      const vt = FUNCS.has(v.type) ? '関数' : this.ex(v);
+      this.note(1, '周囲の文脈（スコープ）を使わずに解釈したため推測');
+      this.sayRow(row, `項目 ${clip(k.text, 24)} に ${vt} を設定する`, v.endPosition.row);
+    }
+    for (const { n, prop } of this.chains) {
+      const row = prop.startPosition.row;
+      if (this.caps[row] || row >= this.lineCount) continue;
+      this.cur = { rank: 0, ev: [] };
+      const args = named(F(n, 'arguments')).map((a) => this.ex(a, 2));
+      const cs = candidatesByName(this.spec.id, prop.text);
+      this.note(cs.length ? 1 : 2, '直前の結果の型が未解決');
+      for (const c of cs.slice(0, 3)) this.note(1, `候補（推測）: ${apiLabel(c)} — ${fill(c.desc, '直前の結果', args)}`);
+      this.sayRow(row, `続けて、直前の結果の ${prop.text} メソッドを${args.length ? `引数 ${args.join('、')} で` : ''}呼び出す${cs.length ? `（候補: ${fill(cs[0].desc, '直前の結果', args)}。型未解決のため推測）` : '（型が未解決のため具体的な動作は不明）'}`);
+    }
+    this.late = false;
+  }
+
+  // ---- 行の後処理: すべての行に必ず 1 つの字幕エントリを対応させる ----
+  finishLines(lines) {
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const text = lines[i], cap = this.caps[i];
+      const ids = this.idRows[i] ? Array.from(this.idRows[i]).slice(0, 20) : [];
+      let kind, sub, conf = null, ev = [];
+      if (cap) { kind = 'stmt'; sub = cap.parts.join(' ／ '); conf = CONF[cap.rank]; ev = cap.ev; }
+      else if (!text.trim()) { kind = 'blank'; sub = ''; }
+      else if (this.commentRows.has(i)) { kind = 'comment'; sub = 'コメント（人が読むための説明。実行されない）'; }
+      else if (this.errRows.has(i)) { kind = 'err'; sub = '構文エラーの範囲のため、この行は解析できません'; conf = 'unknown'; ev = ['構文解析器がこの範囲を解釈できなかった']; }
+      else if (/^[\s)\]};,]*$/.test(text)) { kind = 'close'; sub = this.closeOf[i] !== undefined ? `↑ L${this.closeOf[i] + 1} から始まるまとまりの終わり` : '（閉じ括弧）'; }
+      else if (this.contOf[i] !== undefined) { kind = 'cont'; sub = `↑ L${this.contOf[i] + 1} の続き`; }
+      else { kind = 'other'; sub = '（この行の説明は未対応）'; conf = 'unknown'; ev = ['対応する説明規則がない']; }
+      // refs: この行で確定できた「名前 → 定義行」。amb: この行で呼び出し先を断定しなかった名前。
+      out.push({ n: i + 1, text, sub, conf, kind, ev, ids, refs: this.rowRefs[i] || null, amb: this.rowAmb[i] ? Array.from(this.rowAmb[i]) : [] });
+    }
+    return out;
+  }
+}
+<<<END FILE>>>
+<<<FILE tests/parse.test.mjs>>>
+// 構文木を使う統合テスト（Java / JavaScript / Python）。行対応（T03）と確度（T05）を中心に確認する。
+// ここのサンプルは実装用の最小限であり、未使用評価データではない。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { analyze } from './helpers.mjs';
+
+const JAVA = [
+  'import java.util.ArrayList;',
+  'import java.util.List;',
+  '',
+  'public class Cart {',
+  '    private List<String> items = new ArrayList<>();',
+  '',
+  '    // 商品を追加する',
+  '    public void add(String name) {',
+  '        if (name == null || name.isEmpty()) {',
+  '            return;',
+  '        }',
+  '        items.add(name);',
+  '    }',
+  '',
+  '    public void reset(Object other) {',
+  '        items.clear();',
+  '        other.clear();',
+  '    }',
+  '',
+  '    public static void main(String[] args) {',
+  '        Cart cart = new Cart();',
+  '        cart.add("apple");',
+  '        for (int i = 0; i < 3; i++) {',
+  '            System.out.println(i);',
+  '        }',
+  '    }',
+  '}',
+].join('\n');
+
+function aligned(r, src) {
+  const lines = src.replace(/\n$/, '').split('\n');
+  assert.equal(r.lines.length, lines.length);
+  r.lines.forEach((l, i) => {
+    assert.equal(l.n, i + 1);
+    assert.equal(l.text, lines[i]);
+    assert.equal(typeof l.sub, 'string');
+    if (lines[i].trim()) assert.ok(l.sub.length > 0, `L${i + 1} に字幕がない`);
+  });
+}
+
+test('Java: 行対応と、型が解決できる場合／できない場合の区別', async () => {
+  const r = await analyze(JAVA, 'Cart.java');
+  assert.equal(r.lang, 'java');
+  aligned(r, JAVA);
+  const L = (n) => r.lines[n - 1];
+  assert.equal(L(16).conf, 'confirmed');
+  assert.match(L(16).sub, /items の要素をすべて削除する/);
+  assert.equal(L(17).conf, 'unknown');
+  assert.match(L(17).sub, /不明/);
+  assert.doesNotMatch(L(17).sub, /削除/);
+  assert.equal(L(7).kind, 'comment');
+  assert.equal(L(3).kind, 'blank');
+  assert.match(L(9).sub, /もし/);
+  assert.match(L(22).sub, /add/);
+  assert.equal(L(22).conf, 'confirmed');
+  assert.match(L(24).sub, /標準出力/);
+  assert.ok(L(16).ev.length > 0);
+});
+
+test('Java: 概要（構造・呼び出し・未解決）', async () => {
+  const r = await analyze(JAVA, 'Cart.java');
+  const names = r.overview.structure.map((d) => `${d.kind}:${d.name}`);
+  for (const want of ['class:Cart', 'method:add', 'method:reset', 'method:main']) assert.ok(names.includes(want), want);
+  assert.ok(r.overview.calls.some((c) => c.to === 'Cart.add'));
+  assert.ok(r.overview.unresolved.some((u) => /other/.test(u.name)));
+  assert.equal(r.overview.imports.length, 2);
+  assert.ok(r.stats.confirmed > 0 && r.stats.unknown > 0);
+});
+
+test('JavaScript: 宣言・組み込み・未定義関数', async () => {
+  const src = [
+    'const xs = [1, 2];',
+    'xs.push(3);',
+    'function greet(name) {',
+    "  return 'hi ' + name;",
+    '}',
+    "console.log(greet('a'));",
+    'foo(1);',
+    'data.clear();',
+  ].join('\n');
+  const r = await analyze(src, 'a.js');
+  assert.equal(r.lang, 'javascript');
+  aligned(r, src);
+  const L = (n) => r.lines[n - 1];
+  assert.match(L(1).sub, /定数/);
+  assert.equal(L(2).conf, 'confirmed');
+  assert.match(L(2).sub, /末尾に 3 を追加する/);
+  assert.match(L(3).sub, /関数 greet の定義/);
+  assert.match(L

@@ -1,0 +1,374 @@
+).pop();
+      if (decl) {
+        li.appendChild(document.createTextNode(' '));
+        li.appendChild(badge(decl.conf || 'guess'));
+        li.appendChild(linkButton(`直近の宣言 L${decl.line}${decl.type ? '（' + decl.type + '）' : ''}`, () => jumpTo(decl.line)));
+      }
+      const g = explainIdentifier(name);
+      if (g.known) {
+        const d = el('div', 'indent1 small');
+        d.appendChild(badge('guess'));
+        d.appendChild(document.createTextNode(`名前からの推測: ${g.reading}（命名者の意図とは限りません）`));
+        li.appendChild(d);
+      }
+      li.appendChild(document.createTextNode(' '));
+      li.appendChild(linkButton('参照を探す', () => showSearch(name)));
+      ul.appendChild(li);
+    }
+    body.appendChild(ul);
+  }
+}
+
+function showOverview() {
+  const r = state.result;
+  const body = openPanel('全体概要');
+  if (!r) { body.appendChild(el('p', null, 'まだ解析結果がありません。')); return; }
+  const o = r.overview, s = r.stats;
+  body.appendChild(el('p', 'small muted', 'ここに示すのは静的に読み取れた構造だけです。業務上の目的や実行時の経路は分かりません。'));
+  body.appendChild(el('h3', null, '集計'));
+  const c = o.counts || {};
+  body.appendChild(el('p', null, `言語 ${r.langLabel}／全 ${s.total} 行／説明対象 ${s.meaningful} 行（確定 ${s.confirmed}・推測 ${s.guess}・不明 ${s.unknown}）／空行 ${s.blank}・コメント ${s.comment}`));
+  body.appendChild(el('p', null, `クラス等 ${c.class || 0}・関数/メソッド ${c.function || 0}・分岐 ${(c.if || 0) + (c.switch || 0)}・繰り返し ${c.loop || 0}・例外処理 ${c.try || 0}`));
+  const section = (title, items, render, empty) => {
+    body.appendChild(el('h3', null, `${title}（${items.length}）`));
+    if (!items.length) { body.appendChild(el('p', 'muted small', empty)); return; }
+    const ul = el('ul');
+    for (const it of items.slice(0, 150)) { const li = el('li'); render(li, it); ul.appendChild(li); }
+    body.appendChild(ul);
+  };
+  section('構造（定義）', o.structure, (li, d) => {
+    if (d.container) li.className = 'indent1';
+    li.appendChild(el('span', 'tag', KIND_LABEL[d.kind] || d.kind));
+    li.appendChild(linkButton(`${d.container ? d.container + '.' : ''}${d.name}  L${d.line}${d.endLine > d.line ? '–' + d.endLine : ''}`, () => jumpTo(d.line)));
+  }, '定義は見つかりませんでした。');
+  section('処理順（最上位の文を上から）', o.order, (li, x) => {
+    li.appendChild(linkButton(`L${x.line}`, () => jumpTo(x.line)));
+    li.appendChild(document.createTextNode(' ' + x.text));
+  }, '最上位の文はありません。');
+  section('追跡できた呼び出し関係', o.calls, (li, x) => {
+    li.appendChild(document.createTextNode(`${x.from} → ${x.to} `));
+    for (const ln of x.lines.slice(0, 4)) li.appendChild(linkButton(`L${ln}`, () => jumpTo(ln)));
+    if (x.defLine) li.appendChild(linkButton(`定義 L${x.defLine}`, () => jumpTo(x.defLine)));
+  }, 'ファイル内の定義に結び付いた呼び出しはありません。');
+  section('import', o.imports, (li, x) => {
+    li.appendChild(linkButton(`L${x.line}`, () => jumpTo(x.line)));
+    li.appendChild(document.createTextNode(` ${x.module}${x.local && x.local !== x.module ? ' → ' + x.local : ''}`));
+  }, 'import はありません。');
+  section('未解決（動作を断定していない名前）', o.unresolved, (li, x) => {
+    li.appendChild(badge('unknown'));
+    li.appendChild(document.createTextNode(`${x.name}（${x.reason}） `));
+    for (const ln of x.lines.slice(0, 4)) li.appendChild(linkButton(`L${ln}`, () => jumpTo(ln)));
+    li.appendChild(linkButton('検索', () => showSearch(x.name.split('.').pop())));
+  }, '未解決の名前はありません。');
+  if (r.links) {
+    section('ファイル間の対応（プロジェクト内）', r.links, (li, x) => {
+      li.appendChild(badge(x.conf));
+      li.appendChild(document.createTextNode(`${x.name}: ${x.note} `));
+      if (x.file) li.appendChild(linkButton(`開く${x.line ? ' L' + x.line : ''}`, () => openProjectFile(x.file, x.line)));
+    }, 'ファイル間で対応付けできた名前はありません。');
+  }
+  if (r.errors && r.errors.length) {
+    section('構文エラーの範囲', r.errors, (li, x) => li.appendChild(linkButton(`L${x.line}${x.endLine > x.line ? '–' + x.endLine : ''}`, () => jumpTo(x.line))), '');
+  }
+}
+
+function showSearch(initial) {
+  const body = openPanel('検索（端末内のみ）');
+  body.appendChild(el('p', 'small muted', '検索語は端末の外へ送信されません。辞書・このファイル・読み込んだプロジェクトの中だけを探します。'));
+  const input = el('input');
+  input.type = 'search';
+  input.placeholder = '関数名・型名・変数名';
+  input.autocapitalize = 'off';
+  input.spellcheck = false;
+  input.value = initial || '';
+  body.appendChild(input);
+  const out = el('div');
+  body.appendChild(out);
+  let token = 0;
+  const doSearch = async () => {
+    const q = input.value.trim();
+    const mine = ++token;
+    out.textContent = '';
+    if (!q) return;
+    const r = state.result;
+    const head = (t) => out.appendChild(el('h3', null, t));
+    const none = () => out.appendChild(el('p', 'muted small', '該当なし'));
+    if (r) {
+      head('このファイルの定義（同名が複数ある場合、どれが参照されるかは行ごとに異なります）');
+      const defs = (r.defs || []).filter((d) => d.name.toLowerCase().includes(q.toLowerCase())).slice(0, 30);
+      if (!defs.length) none();
+      const ul = el('ul');
+      for (const d of defs) { const li = el('li'); li.appendChild(badge('confirmed')); li.appendChild(linkButton(`${KIND_LABEL[d.kind] || d.kind} ${d.container ? d.container + '.' : ''}${d.name}  L${d.line}`, () => jumpTo(d.line))); ul.appendChild(li); }
+      out.appendChild(ul);
+      head('このファイルでの出現（参照）');
+      const refs = r.lines.filter((l) => l.ids && l.ids.includes(q)).slice(0, 60);
+      if (!refs.length) none();
+      const ul2 = el('ul');
+      for (const l of refs) { const li = el('li'); li.appendChild(linkButton(`L${l.n}`, () => jumpTo(l.n))); li.appendChild(document.createTextNode(' ' + l.text.trim().slice(0, 80))); ul2.appendChild(li); }
+      out.appendChild(ul2);
+    }
+    head('API 辞書（収録分のみ。同名でも型が違えば別物です）');
+    const apis = searchApi(q, r && ['java', 'javascript', 'python'].includes(r.lang) ? r.lang : undefined);
+    if (!apis.length) none();
+    const ul3 = el('ul');
+    for (const a of apis.slice(0, 20)) { const li = el('li'); li.appendChild(el('strong', null, a.label)); li.appendChild(el('div', 'indent1', a.text)); ul3.appendChild(li); }
+    out.appendChild(ul3);
+    head('識別子の辞書（名前からの推測）');
+    const g = explainIdentifier(q);
+    const words = searchWords(q, 8);
+    if (!g.known && !words.length) none();
+    if (g.known) { const p = el('p'); p.appendChild(badge('guess')); p.appendChild(document.createTextNode(g.reading)); out.appendChild(p); }
+    const ul4 = el('ul');
+    for (const w of words) ul4.appendChild(el('li', null, `${w.part}: ${w.meaning}`));
+    out.appendChild(ul4);
+    if (state.project) {
+      head('プロジェクト全体');
+      const wait = out.appendChild(el('p', 'muted small', '検索中…'));
+      try {
+        const pr = await call('search', { query: q }, LIMITS.analyzeTimeoutMs);
+        if (mine !== token) return;
+        wait.remove();
+        if (!pr.defs.length && !pr.refs.length) none();
+        const ul5 = el('ul');
+        for (const d of pr.defs) { const li = el('li'); li.appendChild(el('span', 'tag', '定義')); li.appendChild(linkButton(`${d.name}（${KIND_LABEL[d.kind] || d.kind}） ${d.file} L${d.line}`, () => openProjectFile(d.file, d.line))); ul5.appendChild(li); }
+        for (const f of pr.refs) { const li = el('li'); li.appendChild(el('span', 'tag', '出現')); li.appendChild(linkButton(`${f.file} L${f.line}`, () => openProjectFile(f.file, f.line))); li.appendChild(document.createTextNode(' ' + f.text.slice(0, 70))); ul5.appendChild(li); }
+        out.appendChild(ul5);
+        if (pr.truncated) out.appendChild(el('p', 'muted small', '件数が多いため途中までを表示しています。出現は文字の一致によるもので、コメントや文字列も含みます。'));
+      } catch (err) {
+        wait.textContent = err && err.message ? err.message : '検索に失敗しました';
+      }
+    }
+  };
+  let timer = null;
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(doSearch, 250); });
+  if (initial) doSearch();
+}
+
+function showFiles() {
+  const body = openPanel('プロジェクトのファイル');
+  const p = state.project;
+  if (!p) { body.appendChild(el('p', null, 'ZIP を読み込むと、ここにファイル一覧が出ます。')); return; }
+  body.appendChild(el('p', 'small muted', `読込 ${p.files.length} 件／スキップ ${p.skippedCount} 件／索引対象外 ${p.notIndexed} 件`));
+  const ul = el('ul');
+  for (const f of p.files) {
+    const li = el('li');
+    li.appendChild(linkButton(f.path, () => openProjectFile(f.path)));
+    li.appendChild(el('span', 'tag', f.lang ? LANG_LABELS[f.lang] || f.lang : '説明なし'));
+    ul.appendChild(li);
+  }
+  body.appendChild(ul);
+  if (p.skipped.length) {
+    body.appendChild(el('h3', null, '読み込まなかったもの'));
+    const ul2 = el('ul');
+    for (const s of p.skipped.slice(0, 100)) ul2.appendChild(el('li', 'small', `${s.path}（${s.reason}）`));
+    body.appendChild(ul2);
+  }
+}
+
+function showSettings() {
+  const body = openPanel('表示設定（保存されません）');
+  const rows = $('rows');
+  const group = (title, options, current, apply) => {
+    body.appendChild(el('h3', null, title));
+    const d = el('div', 'formrow');
+    for (const [value, label] of options) {
+      const b = el('button', value === current() ? 'primary' : null, label);
+      b.type = 'button';
+      b.addEventListener('click', () => { apply(value); showSettings(); });
+      d.appendChild(b);
+    }
+    body.appendChild(d);
+  };
+  group('長い行', [['wrap', '折り返す'], ['scroll', '横スクロール']], () => rows.dataset.wrap, (v) => { rows.dataset.wrap = v; });
+  group('文字サイズ', [['s', '小'], ['m', '中'], ['l', '大']], () => rows.dataset.size, (v) => { rows.dataset.size = v; });
+  const cur = () => document.documentElement.style.getPropertyValue('--codew') || '50%';
+  group('原文の列幅', [['40%', '40%'], ['50%', '50%'], ['60%', '60%']], cur, (v) => { document.documentElement.style.setProperty('--codew', v); });
+  body.appendChild(el('h3', null, 'このアプリについて'));
+  body.appendChild(el('p', 'small', 'コードは端末内だけで解析し、実行・保存・送信をしません。説明は静的解析と同梱辞書によるもので、「推」「不」の行は断定していません。ライセンスは同梱の licenses フォルダを参照してください。'));
+}
+
+const SAMPLE = [
+  'import java.util.ArrayList;',
+  'import java.util.List;',
+  '',
+  'public class Cart {',
+  '    private List<String> items = new ArrayList<>();',
+  '',
+  '    // 商品を追加する',
+  '    public void add(String name) {',
+  '        if (name == null || name.isEmpty()) {',
+  '            return;',
+  '        }',
+  '        items.add(name);',
+  '    }',
+  '',
+  '    public int count() {',
+  '        return items.size();',
+  '    }',
+  '',
+  '    public void reset(Object other) {',
+  '        items.clear();',
+  '        other.clear();',
+  '    }',
+  '',
+  '    public static void main(String[] args) {',
+  '        Cart cart = new Cart();',
+  '        cart.add("apple");',
+  '        for (int i = 0; i < 3; i++) {',
+  '            System.out.println(cart.count());',
+  '        }',
+  '    }',
+  '}',
+].join('\n');
+
+function clearAll() {
+  resetWorker('消去しました');
+  state.result = null;
+  state.project = null;
+  state.hitRow = null;
+  $('src-text').value = '';
+  $('file-input').value = '';
+  $('rows').textContent = '';
+  $('file-title').textContent = '';
+  $('det-info').textContent = '';
+  $('stats').textContent = '';
+  $('warn').hidden = true;
+  $('warn').textContent = '';
+  closePanel();
+  showView('input');
+  setBusy('');
+  setStatus('入力と解析結果をメモリから消去しました。', 'ok');
+}
+
+function bind() {
+  $('btn-input').addEventListener('click', () => { closePanel(); showView('input'); });
+  $('btn-overview').addEventListener('click', showOverview);
+  $('btn-search').addEventListener('click', () => showSearch(''));
+  $('btn-files').addEventListener('click', showFiles);
+  $('btn-settings').addEventListener('click', showSettings);
+  $('btn-clear').addEventListener('click', clearAll);
+  $('panel-close').addEventListener('click', closePanel);
+  $('btn-cancel').addEventListener('click', () => {
+    resetWorker('取り消しました（読み込み済みの ZIP も破棄されました）');
+    setBusy('');
+  });
+  $('btn-sample').addEventListener('click', () => { $('src-text').value = SAMPLE; $('lang-select').value = ''; });
+  $('btn-analyze').addEventListener('click', () => {
+    const text = $('src-text').value;
+    if (!text.trim()) { setStatus('コードを貼り付けてください。', 'err'); return; }
+    if (text.length > LIMITS.maxTextChars) { setStatus(`入力が大きすぎます（上限 ${LIMITS.maxTextChars} 文字）。`, 'err'); return; }
+    run('解析中…', async () => {
+      state.project = null;
+      const r = await call('analyze', { text, lang: $('lang-select').value, path: '' }, LIMITS.analyzeTimeoutMs);
+      renderResult(r.result);
+    });
+  });
+  $('file-input').addEventListener('change', () => {
+    const file = $('file-input').files && $('file-input').files[0];
+    if (!file) return;
+    const zip = /\.zip$/i.test(file.name);
+    if (file.size > (zip ? LIMITS.zipMaxBytes : LIMITS.zipMaxFileBytes)) {
+      setStatus(`ファイルが大きすぎます（上限 ${zip ? Math.floor(LIMITS.zipMaxBytes / 1048576) + 'MB' : Math.floor(LIMITS.zipMaxFileBytes / 1024) + 'KB'}）。`, 'err');
+      return;
+    }
+    run(zip ? 'ZIP を読み込み中…' : '解析中…', async () => {
+      const buffer = await file.arrayBuffer();
+      const r = await call('loadFile', { name: file.name, buffer, lang: zip ? '' : $('lang-select').value }, zip ? LIMITS.zipTimeoutMs : LIMITS.analyzeTimeoutMs, [buffer]);
+      if (r.kind === 'zip') {
+        state.project = { files: r.files, skipped: r.skipped, skippedCount: r.skippedCount, notIndexed: r.notIndexed };
+        renderResult(r.result);
+        setStatus(`ZIP を読み込みました（${r.files.length} ファイル、スキップ ${r.skippedCount} 件）。「ファイル」から切り替えられます。`, 'ok');
+      } else {
+        state.project = null;
+        renderResult(r.result);
+      }
+    });
+  });
+  $('lang-override').addEventListener('change', () => {
+    if (!state.result) return;
+    const lang = $('lang-override').value;
+    run('言語を変えて解析し直しています…', async () => {
+      const r = await call('relang', { lang }, LIMITS.analyzeTimeoutMs);
+      renderResult(r.result);
+    });
+  });
+  $('rows').addEventListener('click', (ev) => {
+    const sel = window.getSelection && window.getSelection();
+    if (sel && String(sel).length > 0) return;
+    let t = ev.target;
+    while (t && t !== ev.currentTarget && !(t.classList && t.classList.contains('row'))) t = t.parentNode;
+    if (t && t.dataset && t.dataset.n) showLineDetail(Number(t.dataset.n));
+  });
+}
+
+function registerSw() {
+  const info = $('offline-state');
+  if (!('serviceWorker' in navigator)) { info.textContent = 'この環境ではオフライン用キャッシュを使えません。'; return; }
+  navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+    info.textContent = 'オフライン利用の準備ができました（アプリ資産のみキャッシュ）。';
+  }).catch(() => {
+    info.textContent = 'オフライン用キャッシュを登録できませんでした（オンラインでは利用できます）。';
+  });
+}
+
+bind();
+showView('input');
+registerSw();
+<<<END FILE>>>
+<<<FILE tests/parse.test.mjs>>>
+// 構文木を使う統合テスト（Java / JavaScript / Python）。行対応（T03）と確度（T05）を中心に確認する。
+// ここのサンプルは実装用の最小限であり、未使用評価データではない。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { analyze } from './helpers.mjs';
+
+const JAVA = [
+  'import java.util.ArrayList;',
+  'import java.util.List;',
+  '',
+  'public class Cart {',
+  '    private List<String> items = new ArrayList<>();',
+  '',
+  '    // 商品を追加する',
+  '    public void add(String name) {',
+  '        if (name == null || name.isEmpty()) {',
+  '            return;',
+  '        }',
+  '        items.add(name);',
+  '    }',
+  '',
+  '    public void reset(Object other) {',
+  '        items.clear();',
+  '        other.clear();',
+  '    }',
+  '',
+  '    public static void main(String[] args) {',
+  '        Cart cart = new Cart();',
+  '        cart.add("apple");',
+  '        for (int i = 0; i < 3; i++) {',
+  '            System.out.println(i);',
+  '        }',
+  '    }',
+  '}',
+].join('\n');
+
+function aligned(r, src) {
+  const lines = src.replace(/\n$/, '').split('\n');
+  assert.equal(r.lines.length, lines.length);
+  r.lines.forEach((l, i) => {
+    assert.equal(l.n, i + 1);
+    assert.equal(l.text, lines[i]);
+    assert.equal(typeof l.sub, 'string');
+    if (lines[i].trim()) assert.ok(l.sub.length > 0, `L${i + 1} に字幕がない`);
+  });
+}
+
+test('Java: 行対応と、型が解決できる場合／できない場合の区別', async () => {
+  const r = await analyze(JAVA, 'Cart.java');
+  assert.equal(r.lang, 'java');
+  aligned(r, JAVA);
+  const L = (n) => r.lines[n - 1];
+  assert.equal(L(16).conf, 'confirmed');
+  assert.match(L(16).sub, /items の要素をすべて削除する/);
+  assert.equal(L(17).conf, 'unknown');
+  assert.ma

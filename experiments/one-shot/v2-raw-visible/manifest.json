@@ -1,0 +1,47 @@
+{
+  "kind": "raw visible text",
+  "encoding": "UTF8 plain, concatenate in order without separators",
+  "sha256": "0019d59247e5953f6b86f80d33e22ba8fa3e8c28a7cd988667032ac2e393a281",
+  "parts": [
+    {
+      "name": "part-000.txt",
+      "bytes": 28648,
+      "sha256": "9422b34f223680350bf6192e874daddc8b95c517a5e10d401029fb34063709fa"
+    },
+    {
+      "name": "part-001.txt",
+      "bytes": 19828,
+      "sha256": "9d1e98e5119ada085a0d91c5f25453de53112d9dadea8199832958e2b7f3ec7d"
+    },
+    {
+      "name": "part-002.txt",
+      "bytes": 20384,
+      "sha256": "d315dc2fbf2b91de820d828827d7529828d0cc3eabedf1b8884a850baf171fbb"
+    },
+    {
+      "name": "part-003.txt",
+      "bytes": 20960,
+      "sha256": "c993d3613e75bad4a00e5fcae028c223946f082349fd0c801a4ea9de0feafd51"
+    },
+    {
+      "name": "part-004.txt",
+      "bytes": 21424,
+      "sha256": "8d662c5f9b5fe3d95da9a491e32bb4ec94fa9b1b987e8c02c569db0c946aeb32"
+    },
+    {
+      "name": "part-005.txt",
+      "bytes": 20230,
+      "sha256": "d5ef38fc2d4e0362931ec4cbdf89fdff7ab5f0a05d33d30556a8793a6c170fdf"
+    },
+    {
+      "name": "part-006.txt",
+      "bytes": 20508,
+      "sha256": "3e15374ae073e65ae42b1be0c2973859489f59ef9d3ac37635441590ec877881"
+    },
+    {
+      "name": "part-007.txt",
+      "bytes": 8911,
+      "sha256": "d602dc2a9374f70daafccc603c2ba30962b6253861d33086afab5f485b6b25d5"
+    }
+  ]
+}

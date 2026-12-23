@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0a101c">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="読める君">
+<meta name="format-detection" content="telephone=no">
+<title>コードが読める君</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="bar">
+  <svg class="logo" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" focusable="false">
+    <rect class="logo-bg" x="1" y="1" width="30" height="30" rx="8"/>
+    <rect class="logo-code" x="6" y="8" width="9" height="2.6" rx="1.3"/>
+    <rect class="logo-code" x="6" y="13" width="7" height="2.6" rx="1.3"/>
+    <rect class="logo-code" x="6" y="18" width="9" height="2.6" rx="1.3"/>
+    <rect class="logo-code" x="6" y="23" width="5" height="2.6" rx="1.3"/>
+    <rect class="logo-sub" x="18" y="8" width="8" height="2.6" rx="1.3"/>
+    <rect class="logo-sub" x="18" y="13" width="9" height="2.6" rx="1.3"/>
+    <rect class="logo-sub" x="18" y="18" width="6" height="2.6" rx="1.3"/>
+    <rect class="logo-sub" x="18" y="23" width="8" height="2.6" rx="1.3"/>
+  </svg>
+  <h1>コードが読める君</h1>
+  <span class="tagline" aria-hidden="true">LOCAL ・ OFFLINE</span>
+</header>
+<nav class="nav" aria-label="主な操作">
+  <button type="button" id="btn-input"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M6 3.5h8l4 4V20.5H6z"/><path d="M9.5 12h5M9.5 16h5"/></svg><span>入力</span></button>
+  <button type="button" id="btn-overview"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4.5 6h15M9 12h10.5M9 18h10.5"/><path d="M4.5 12h1M4.5 18h1"/></svg><span>概要</span></button>
+  <button type="button" id="btn-search"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/></svg><span>検索</span></button>
+  <button type="button" id="btn-files"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M3.5 6.5h6l2 2.5h9v10h-17z"/></svg><span>ファイル</span></button>
+  <button type="button" id="btn-settings"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 8h9.5M18.5 8H20M4 16h1.5M10.5 16H20"/><circle cx="16" cy="8" r="2.4"/><circle cx="8" cy="16" r="2.4"/></svg><span>設定</span></button>
+  <button type="button" id="btn-clear" class="danger"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg><span>消去</span></button>
+</nav>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+<div id="busy" class="busy" hidden>
+  <span id="busy-text">解析中…</span>
+  <button type="button" id="btn-cancel">取消</button>
+</div>
+<main>
+  <section id="view-input" class="view">
+    <p class="eyebrow" aria-hidden="true">CODE × 字幕</p>
+    <h2 class="hero">コードに、日本語の字幕を。</h2>
+    <p class="lead">コードを貼り付けるか、端末内のファイル／ZIP を選んでください。コードは端末の外へ送信されず、保存もされません。実行もしません。</p>
+    <ul class="chips" aria-label="このアプリの約束">
+      <li>送信しない</li>
+      <li>保存しない</li>
+      <li>実行しない</li>
+    </ul>
+    <label class="lbl" for="src-text">コード（貼り付け）</label>
+    <div class="editor">
+      <div class="editor-top" aria-hidden="true"><span class="dots"><i></i><i></i><i></i></span><span class="editor-name">paste ― 解析のみ・読み取り専用</span></div>
+      <textarea id="src-text" rows="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ここにコードを貼り付け"></textarea>
+    </div>
+    <div class="formrow go">
+      <label class="lbl" for="lang-select">言語</label>
+      <select id="lang-select">
+        <option value="">自動判定</option>
+        <option value="java">Java</option>
+        <option value="javascript">JavaScript</option>
+        <option value="python">Python</option>
+        <option value="typescript">TypeScript（近似）</option>
+        <option value="sql">SQL（簡易）</option>
+        <option value="html">HTML（簡易）</option>
+        <option value="css">CSS（簡易）</option>
+      </select>
+      <button type="button" id="btn-analyze" class="primary">字幕を付ける</button>
+    </div>
+    <div class="formrow card">
+      <label class="lbl" for="file-input">ファイル／ZIP</label>
+      <input type="file" id="file-input">
+    </div>
+    <div class="formrow">
+      <button type="button" id="btn-sample">サンプルを入れる</button>
+      <span id="offline-state" class="muted"></span>
+    </div>
+    <p class="muted small legend">確度表示: <span class="badge c-confirmed">確</span>構文や解決済み定義に根拠あり　<span class="badge c-guess">推</span>推測　<span class="badge c-unknown">不</span>情報不足・未対応</p>
+  </section>
+  <section id="view-reader" class="view" hidden>
+    <div class="fileinfo">
+      <div id="file-title" class="ftitle"></div>
+      <div class="formrow tight">
+        <select id="lang-override" aria-label="言語の手動訂正">
+          <option value="">自動判定</option>
+          <option value="java">Java</option>
+          <option value="javascript">JavaScript</option>
+          <option value="python">Python</option>
+          <option value="typescript">TypeScript（近似）</option>
+          <option value="sql">SQL（簡易）</option>
+          <option value="html">HTML（簡易）</option>
+          <option value="css">CSS（簡易）</option>
+        </select>
+        <span id="det-info" class="muted small"></span>
+      </div>
+      <div id="stats" class="muted small"></div>
+      <div id="warn" class="warn" hidden></div>
+    </div>
+    <div class="colhead"><span>行</span><span>原文</span><span>日本語の説明（行をタップで根拠・識別子）</span></div>
+    <div id="rows" class="rows" data-wrap="wrap" data-size="m"></div>
+  </section>
+</main>
+<aside id="panel" class="panel" hidden aria-label="詳細パネル">
+  <div class="panelhead">
+    <strong id="panel-title"></strong>
+    <button type="button" id="panel-close">閉じる</button>
+  </div>
+  <div id="panel-body" class="panelbody"></div>
+</aside>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

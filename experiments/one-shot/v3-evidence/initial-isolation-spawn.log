@@ -1,0 +1,91 @@
+
+> code-ga-yomeru@0.1.0 test
+> node scripts/build.mjs && node --test tests/core.test.mjs tests/zip.test.mjs tests/parse.test.mjs tests/static.test.mjs
+
+build ok: 34 files, 1883 KiB, version 47d75e5f8a25c874
+✖ tests/core.test.mjs (6.878939ms)
+✖ tests/parse.test.mjs (4.781447ms)
+✖ tests/static.test.mjs (3.069871ms)
+✖ tests/zip.test.mjs (2.504711ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 0
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 20.817154
+
+✖ failing tests:
+
+test at tests/core.test.mjs:1:1
+✖ tests/core.test.mjs (6.878939ms)
+  Error: spawn EPERM
+      at ChildProcess.spawn (node:internal/child_process:487:11)
+      at spawn (node:child_process:880:9)
+      at TestContext.<anonymous> (node:internal/test_runner/runner:562:21)
+      at FileTest.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at FileTest.run (node:internal/test_runner/test:1432:25)
+      at FileTest.start (node:internal/test_runner/test:1292:17)
+      at runTestFile (node:internal/test_runner/runner:651:32)
+      at node:internal/test_runner/runner:1081:25
+      at node:internal/per_context/primordials:599:37
+      at new Promise (<anonymous>) {
+    errno: -1,
+    code: 'EPERM',
+    syscall: 'spawn'
+  }
+
+test at tests/parse.test.mjs:1:1
+✖ tests/parse.test.mjs (4.781447ms)
+  Error: spawn EPERM
+      at ChildProcess.spawn (node:internal/child_process:487:11)
+      at spawn (node:child_process:880:9)
+      at TestContext.<anonymous> (node:internal/test_runner/runner:562:21)
+      at FileTest.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at FileTest.run (node:internal/test_runner/test:1432:25)
+      at FileTest.start (node:internal/test_runner/test:1292:17)
+      at runTestFile (node:internal/test_runner/runner:651:32)
+      at node:internal/test_runner/runner:1081:25
+      at node:internal/per_context/primordials:599:37
+      at new Promise (<anonymous>) {
+    errno: -1,
+    code: 'EPERM',
+    syscall: 'spawn'
+  }
+
+test at tests/static.test.mjs:1:1
+✖ tests/static.test.mjs (3.069871ms)
+  Error: spawn EPERM
+      at ChildProcess.spawn (node:internal/child_process:487:11)
+      at spawn (node:child_process:880:9)
+      at TestContext.<anonymous> (node:internal/test_runner/runner:562:21)
+      at FileTest.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at FileTest.run (node:internal/test_runner/test:1432:25)
+      at FileTest.start (node:internal/test_runner/test:1292:17)
+      at runTestFile (node:internal/test_runner/runner:651:32)
+      at node:internal/test_runner/runner:1081:25
+      at node:internal/per_context/primordials:599:37
+      at new Promise (<anonymous>) {
+    errno: -1,
+    code: 'EPERM',
+    syscall: 'spawn'
+  }
+
+test at tests/zip.test.mjs:1:1
+✖ tests/zip.test.mjs (2.504711ms)
+  Error: spawn EPERM
+      at ChildProcess.spawn (node:internal/child_process:487:11)
+      at spawn (node:child_process:880:9)
+      at TestContext.<anonymous> (node:internal/test_runner/runner:562:21)
+      at FileTest.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at FileTest.run (node:internal/test_runner/test:1432:25)
+      at FileTest.start (node:internal/test_runner/test:1292:17)
+      at runTestFile (node:internal/test_runner/runner:651:32)
+      at node:internal/test_runner/runner:1081:25
+      at node:internal/per_context/primordials:599:37
+      at new Promise (<anonymous>) {
+    errno: -1,
+    code: 'EPERM',
+    syscall: 'spawn'
+  }

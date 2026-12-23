@@ -1,0 +1,294 @@
+his.scopes.length - 1; i >= 0; i--) if (this.scopes[i].has(name)) return this.scopes[i].get(name);
+    return null;
+  }
+  declVar(name, ty, line, kind, reassigned, silent) {
+    let t = ty || null;
+    if (t && reassigned) t = { ...t, rank: Math.max(t.rank, 1), label: t.label + '（別の箇所で再代入があるため推測）' };
+    this.scopes[this.scopes.length - 1].set(name, { line, ty: t, kind });
+    if (!silent && this.declLog.length < 5000) this.declLog.push({ name, line, kind, type: t ? t.label : null, conf: t ? CONF[t.rank] : null });
+  }
+  findDef(name, kinds, container) {
+    const l = (this.defsByName.get(name) || []).filter((d) => kinds.includes(d.kind));
+    if (container !== undefined) return l.find((d) => d.container === container) || null;
+    return l[0] || null;
+  }
+  // レシーバなしの名前（JavaScript / Python）を、位置 pos から見える最も内側の定義に結び付ける。
+  // 同じスコープの重複定義や、見える範囲での再束縛（代入・変数・引数・import）があれば断定しない。
+  resolvePlain(name, kinds, pos) {
+    const within = (sc) => !sc || (sc.s <= pos && pos < sc.e);
+    const size = (sc) => (sc ? sc.e - sc.s : Infinity);
+    const all = (this.defsByName.get(name) || []).filter((d) => kinds.includes(d.kind));
+    const vis = all.filter((d) => within(d.scope));
+    if (!vis.length) return { def: null, amb: null, cands: [] };
+    let best = vis[0];
+    for (const d of vis) if (size(d.scope) < size(best.scope)) best = d;
+    const same = vis.filter((d) => size(d.scope) === size(best.scope));
+    if (same.length > 1) return { def: null, amb: `${name} の定義が同じスコープに複数ある（${same.slice(0, 4).map((d) => 'L' + d.line).join('、')}）ため、どれが使われるか断定できない`, cands: same };
+    const g = this.globalNames.has(name);
+    const rbs = (this.rebinds.get(name) || []).filter((r) => r.any || g || (within(r.scope) && size(r.scope) <= size(best.scope)));
+    if (rbs.length) return { def: null, amb: `${name} は L${rbs[0].line} などで代入・変数宣言・引数・import により束縛し直されている可能性があるため、L${best.line} の定義が呼ばれるとは断定できない`, cands: [best] };
+    return { def: best, amb: null, cands: [best] };
+  }
+  isSelf(o) {
+    return !!o && (o.type === 'this' || (this.spec.id === 'python' && o.type === 'identifier' && o.text === 'self' && this.classStack.length > 0));
+  }
+  unres(name, reason, line) {
+    if (this.unresolved.length < 500) this.unresolved.push({ name, line, reason });
+  }
+
+  // 値（初期化式）から型を求める。分からなければ null。
+  valueType(v) {
+    if (!v) return null;
+    const S = this.spec;
+    const lit = S.literalType(v);
+    if (lit) return { owner: lit, rank: 0, label: `${lit} のリテラルで初期化` };
+    let cname = null;
+    if (NEW.has(v.type)) { const c = F(v, 'constructor') || F(v, 'type'); cname = c ? c.text.replace(/<[\s\S]*$/, '') : null; }
+    else if (S.id === 'python' && v.type === 'call' && F(v, 'function') && F(v, 'function').type === 'identifier') cname = F(v, 'function').text;
+    if (!cname) return null;
+    if (this.findDef(cname, CLASSK)) {
+      if (S.id !== 'java') {
+        const r = this.resolvePlain(cname, S.plainKinds, v.startIndex);
+        if (!r.def || !CLASSK.includes(r.def.kind)) return null;
+      }
+      return { owner: cname, user: true, rank: 0, label: `クラス ${cname} のインスタンスで初期化` };
+    }
+    if (this.findDef(cname, ['function', 'method']) || this.lookup(cname) || this.importNames.has(cname)) return null;
+    const o = S.ctorType(cname, this);
+    return o ? { owner: o.owner, rank: o.rank, label: `${cname} の生成で初期化${o.why ? '（' + o.why + '）' : ''}` } : null;
+  }
+
+  // レシーバの型を求める。{owner, rank, user, ev} または null。
+  typeOf(r) {
+    if (!r) return null;
+    const S = this.spec, t = r.type;
+    if (t === 'parenthesized_expression') return this.typeOf(named(r)[0]);
+    if (t === 'identifier') {
+      if (this.late) return null;
+      const name = r.text;
+      const v = this.lookup(name);
+      if (v) return v.ty ? { ...v.ty, ev: `${name} は L${v.line} で ${v.ty.label}` } : null;
+      const imp = this.importNames.get(name);
+      if (imp && imp.kind === 'module') return { owner: imp.module, rank: 0, ev: `${name} は L${imp.line} で import したモジュール ${imp.module}` };
+      if (imp) return null;
+      const cls = this.findDef(name, CLASSK);
+      if (cls) return { owner: name, user: true, rank: 0, ev: `${name} は L${cls.line} で定義された型` };
+      if (this.bound.has(name)) return null;
+      const g = S.globalType ? S.globalType(name, this) : null;
+      return g ? { ...g, ev: g.label } : null;
+    }
+    if (MEMBER.has(t)) {
+      const o = F(r, 'object'), p = F(r, 'property') || F(r, 'field') || F(r, 'attribute');
+      if (!o || !p || this.late) return null;
+      if (this.isSelf(o)) {
+        if (S.id === 'java') { const v = this.lookup(p.text); return v && v.ty && v.kind === 'field' ? { ...v.ty, ev: `フィールド ${p.text} は L${v.line} で ${v.ty.label}` } : null; }
+        const m = this.memberTypes.get(p.text);
+        return m ? { ...m, rank: Math.max(m.rank, 1), ev: `自身の ${p.text} への代入（L${m.line}）から推測` } : null;
+      }
+      const g = S.memberType ? S.memberType(r.text.replace(/\s+/g, ''), o, p, this) : null;
+      return g ? { ...g, ev: g.label } : null;
+    }
+    const vt = this.valueType(r);
+    return vt ? { ...vt, ev: vt.label } : null;
+  }
+
+  // ---- 式の日本語化 ----
+  raw(n) {
+    if (!this.late && n.endPosition.row > n.startPosition.row) this.queueFuncs(n, 0);
+    return clip(n.text, 40);
+  }
+  queueFuncs(n, depth) {
+    if (depth > 12) return;
+    for (const c of named(n)) {
+      if (FUNCS.has(c.type)) { const nm = F(c, 'name') ? F(c, 'name').text : null; this.queue(c, nm, nm ? 'named' : 'anon'); }
+      else if (c.endPosition.row > c.startPosition.row) this.queueFuncs(c, depth + 1);
+    }
+  }
+  // how: 'assigned'＝変数に直接代入された関数値、'named'＝その関数式・メソッド自身が名前を持つ、'anon'＝無名（コールバック等）。
+  queue(node, name, how) {
+    const body = F(node, 'body');
+    if (this.late || !body || !BLOCKS.has(body.type) || this.seenFn.has(node.id)) return;
+    this.seenFn.add(node.id);
+    this.pending.push({ node, name: name || null, how: how || (name ? 'named' : 'anon') });
+  }
+  // 無名関数が呼び出しの引数として直接書かれている場合、その渡し先を構文から述べる。分からなければ null。
+  passedTo(node) {
+    const p = parentOf(node);
+    if (!p || (p.type !== 'arguments' && p.type !== 'argument_list')) return null;
+    const c = parentOf(p);
+    if (!c) return null;
+    if (NEW.has(c.type)) { const t = F(c, 'constructor') || F(c, 'type'); return t ? `${clip(t.text, 24)} の生成時に引数として渡される` : null; }
+    if (!CALLS.has(c.type)) return null;
+    let nm = null;
+    if (c.type === 'method_invocation') nm = F(c, 'name') ? F(c, 'name').text : null;
+    else {
+      const fn = F(c, 'function');
+      if (fn && MEMBER.has(fn.type)) { const pr = F(fn, 'property') || F(fn, 'attribute') || F(fn, 'field'); nm = pr ? pr.text : null; }
+      else if (fn && fn.type === 'identifier') nm = fn.text;
+    }
+    return nm ? `${nm} の呼び出しに引数として渡される` : '呼び出しの引数として渡される';
+  }
+  cond(c) {
+    if (!c) return '（条件なし）';
+    if (c.type === 'parenthesized_expression' || c.type === 'expression_statement') { const i = named(c)[0]; return i ? this.cond(i) : clip(c.text); }
+    return this.ex(c);
+  }
+  binText(op, a, b, ln, rn) {
+    const strish = (x) => x && STR.has(x.type);
+    switch (op) {
+      case '+': return strish(ln) || strish(rn) ? `${a} と ${b} を連結した文字列` : `${a} と ${b} を足した値（文字列などの場合は連結）`;
+      case '-': return `${a} から ${b} を引いた値`;
+      case '*': return `${a} と ${b} を掛けた値`;
+      case '/': return `${a} を ${b} で割った値`;
+      case '//': return `${a} を ${b} で割って小数点以下を切り捨てた値`;
+      case '%': return strish(ln) ? `${a} に ${b} を埋め込んだ文字列（% 書式）` : `${a} を ${b} で割った余り`;
+      case '**': return `${a} の ${b} 乗`;
+      case '==': return `${a} が ${b} と等しい`;
+      case '===': return `${a} が ${b} と厳密に等しい（型も同じ）`;
+      case '!=': return `${a} が ${b} と等しくない`;
+      case '!==': return `${a} が ${b} と厳密には等しくない`;
+      case '<': return `${a} が ${b} より小さい`;
+      case '<=': return `${a} が ${b} 以下`;
+      case '>': return `${a} が ${b} より大きい`;
+      case '>=': return `${a} が ${b} 以上`;
+      case '&&': case 'and': return `${a} かつ ${b}`;
+      case '||': case 'or': return `${a} または ${b}`;
+      case '??': return `${a}（null や undefined の場合は ${b}）`;
+      case 'in': return this.spec.id === 'python' ? `${a} が ${b} に含まれる` : `${b} に ${a} というプロパティがある`;
+      case 'not in': return `${a} が ${b} に含まれない`;
+      case 'is': return `${a} が ${b} と同一である`;
+      case 'is not': return `${a} が ${b} と同一でない`;
+      case 'instanceof': return `${a} が ${b} のインスタンスである`;
+      default: return `${a} ${op} ${b}（演算 ${op} の結果）`;
+    }
+  }
+  ex(n, d = 0) {
+    if (!n) return '（なし）';
+    if (d > 5) return this.raw(n);
+    const t = n.type;
+    if (t === 'ERROR' || (hasErr(n) && d === 0 && named(n).length === 0)) { this.note(1, '構文エラーを含む式のため推測'); return this.raw(n); }
+    switch (t) {
+      case 'identifier':
+        return this.spec.id === 'python' && n.text === 'self' ? '自身(self)' : n.text;
+      case 'property_identifier': case 'shorthand_property_identifier': case 'type_identifier': case 'field_identifier': case 'private_property_identifier':
+      case 'number': case 'integer': case 'float': case 'decimal_integer_literal': case 'decimal_floating_point_literal': case 'hex_integer_literal': case 'character_literal':
+        return n.text;
+      case 'this': return '自身(this)';
+      case 'super': return '親クラス(super)';
+      case 'true': return '真(true)';
+      case 'false': return '偽(false)';
+      case 'null': case 'null_literal': return 'null（値なし）';
+      case 'none': return 'None（値なし）';
+      case 'undefined': return 'undefined（未定義）';
+      case 'string': case 'string_literal': case 'template_string': case 'concatenated_string': {
+        const emb = named(n).some((c) => c.type === 'template_substitution' || c.type === 'interpolation');
+        return `${emb ? '値を埋め込んだ文字列' : '文字列'} ${clip(n.text, 28)}`;
+      }
+      case 'parenthesized_expression': { const c = named(n)[0]; return c ? `（${this.ex(c, d + 1)}）` : this.raw(n); }
+      case 'binary_expression': case 'binary_operator': case 'boolean_operator': {
+        const l = F(n, 'left'), r = F(n, 'right'), o = F(n, 'operator');
+        if (!l || !r) return this.raw(n);
+        const op = o ? o.text : (kids(n).find((c) => !flag(c, 'isNamed')) || { text: '?' }).text;
+        return this.binText(op, this.ex(l, d + 1), this.ex(r, d + 1), l, r);
+      }
+      case 'comparison_operator': {
+        const ops = named(n);
+        const syms = kids(n).filter((c) => !flag(c, 'isNamed')).map((c) => c.text);
+        return ops.length === 2 ? this.binText(syms.join(' '), this.ex(ops[0], d + 1), this.ex(ops[1], d + 1), ops[0], ops[1]) : this.raw(n);
+      }
+      case 'instanceof_expression': { const l = F(n, 'left'), r = F(n, 'right'); return l && r ? `${this.ex(l, d + 1)} が ${clip(r.text, 24)} 型である` : this.raw(n); }
+      case 'not_operator': return `「${this.ex(F(n, 'argument') || named(n)[0], d + 1)}」でない`;
+      case 'unary_expression': case 'unary_operator': {
+        const a = F(n, 'argument') || F(n, 'operand') || named(n)[0];
+        const op = (F(n, 'operator') || kids(n)[0] || { text: '' }).text;
+        if (!a) return this.raw(n);
+        const x = this.ex(a, d + 1);
+        if (op === '!' || op === 'not') return `「${x}」でない`;
+        if (op === '-') return `${x} の符号を反転した値`;
+        if (op === 'typeof') return `${x} の型名（文字列）`;
+        if (op === '+') return `${x}（数値として扱う）`;
+        return this.raw(n);
+      }
+      case 'update_expression': { const a = F(n, 'argument') || named(n)[0]; return `${a ? this.ex(a, d + 1) : '?'} を 1 ${n.text.includes('++') ? '増やす' : '減らす'}`; }
+      case 'member_expression': case 'field_access': case 'attribute': {
+        const o = F(n, 'object'), p = F(n, 'property') || F(n, 'field') || F(n, 'attribute');
+        if (!o || !p) return this.raw(n);
+        if (this.isSelf(o)) return `自身の ${p.text}`;
+        const ot = this.ex(o, d + 1);
+        if (p.text === 'length' && this.spec.id !== 'python') return `${ot} の長さ（length）`;
+        return `${ot} の ${p.text}`;
+      }
+      case 'subscript_expression': case 'array_access': case 'subscript': {
+        const o = F(n, 'object') || F(n, 'array') || F(n, 'value'), i = F(n, 'index') || F(n, 'subscript');
+        return o && i ? `${this.ex(o, d + 1)} の [${this.ex(i, d + 1)}] の位置（またはキー）の要素` : this.raw(n);
+      }
+      case 'ternary_expression': {
+        const c = F(n, 'condition'), a = F(n, 'consequence'), b = F(n, 'alternative');
+        return c && a && b ? `「${this.cond(c)}」なら ${this.ex(a, d + 1)}、そうでなければ ${this.ex(b, d + 1)}` : this.raw(n);
+      }
+      case 'conditional_expression': {
+        const c = named(n);
+        return c.length === 3 ? `「${this.ex(c[1], d + 1)}」なら ${this.ex(c[0], d + 1)}、そうでなければ ${this.ex(c[2], d + 1)}` : this.raw(n);
+      }
+      case 'arrow_function': case 'function_expression': case 'function': case 'generator_function': case 'lambda_expression': case 'lambda': {
+        const pn = F(n, 'parameters') || F(n, 'parameter');
+        const pl = this.paramList(pn).map((p) => p.name);
+        const body = F(n, 'body');
+        const ps = pl.length ? pl.join('、') : 'なし';
+        // pendingName は「この関数式そのものが変数へ直接代入される」場合にだけ呼び出し側が設定する。
+        const assignedTo = this.pendingName; this.pendingName = null;
+        const own = !assignedTo && F(n, 'name') ? F(n, 'name').text : null;
+        if (body && BLOCKS.has(body.type)) { this.queue(n, assignedTo || own, assignedTo ? 'assigned' : own ? 'named' : 'anon'); return `無名関数（引数: ${ps}）`; }
+        if (!body) return `無名関数（引数: ${ps}）`;
+        this.scopes.push(new Map());
+        for (const p of pl) this.declVar(p, null, n.startPosition.row + 1, 'param', false, true);
+        const bt = this.ex(body, d + 1);
+        this.scopes.pop();
+        return `無名関数（引数: ${ps} → ${bt} を返す）`;
+      }
+      case 'array': case 'list': case 'tuple': case 'set': case 'array_initializer': {
+        const c = named(n), nm = COLL[t];
+        if (!c.length) return `空の${nm}`;
+        if (c.length <= 4 && n.text.length <= 30 && n.endPosition.row === n.startPosition.row) return `${nm} ${clip(n.text, 30)}`;
+        this.queueFuncs(n, 0);
+        return `${c.length} 個の要素を持つ${nm}`;
+      }
+      case 'object': case 'dictionary': {
+        const c = named(n), nm = t === 'object' ? 'オブジェクト' : '辞書';
+        if (!c.length) return `空の${nm}`;
+        this.queueFuncs(n, 0);
+        return `${c.length} 個の項目を持つ${nm}`;
+      }
+      case 'list_comprehension': return `内包表記で作るリスト（${clip(n.text, 36)}）`;
+      case 'dictionary_comprehension': return `内包表記で作る辞書（${clip(n.text, 36)}）`;
+      case 'set_comprehension': return `内包表記で作る集合（${clip(n.text, 36)}）`;
+      case 'generator_expression': return `要素を順に生み出す式（${clip(n.text, 36)}）`;
+      case 'await_expression': case 'await': return `${this.ex(named(n)[0], d + 1)} の完了を待って得た値`;
+      case 'cast_expression': { const ty = F(n, 'type'), v = F(n, 'value'); return ty && v ? `${this.ex(v, d + 1)} を ${ty.text} 型として扱った値` : this.raw(n); }
+      case 'spread_element': case 'list_splat': return `${this.ex(named(n)[0], d + 1)} の全要素を展開したもの`;
+      case 'keyword_argument': { const k = F(n, 'name'), v = F(n, 'value'); return k && v ? `${k.text}=${this.ex(v, d + 1)}` : this.raw(n); }
+      case 'call_expression': case 'call': case 'method_invocation': case 'new_expression': case 'object_creation_expression':
+        return this.call(n, d).noun;
+      default:
+        return this.raw(n);
+    }
+  }
+
+  paramList(p) {
+    if (!p) return [];
+    if (p.type === 'identifier') return [{ name: p.text }];
+    const out = [];
+    for (const c of named(p)) {
+      if (c.type === 'identifier') { out.push({ name: c.text }); continue; }
+      const nm = F(c, 'name') || F(c, 'left') || F(c, 'pattern');
+      const id = nm && nm.type === 'identifier' ? nm.text : firstIdent(nm || c);
+      if (id) out.push({ name: id, typeNode: F(c, 'type') });
+    }
+    return out;
+  }
+
+  // ---- 呼び出しの解決 ----
+  call(n, d = 0) {
+    const S = this.spec, L = S.id, line = n.startPosition.row + 1, row = n.startPosition.row;
+    const argsN = F(n, 'arguments');
+    const args = !argsN ? [] : argsN.type === 'generator_expression' ? [this.ex(argsN, d + 1)] : named(argsN).map((a) 

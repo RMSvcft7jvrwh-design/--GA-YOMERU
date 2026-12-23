@@ -1,0 +1,309 @@
+=> this.ex(a, d + 1));
+    const A = args.length ? `引数 ${args.join('、')} で` : '';
+    const from = this.fnStack.length ? this.fnStack[this.fnStack.length - 1] : '（トップレベル）';
+    const edge = (to, defLine, nm) => {
+      if (this.calls.length < 3000) this.calls.push({ from, to, line, defLine: defLine || null });
+      if (defLine && nm && row < this.lineCount) (this.rowRefs[row] || (this.rowRefs[row] = {}))[nm] = defLine;
+    };
+    const ambMark = (nm) => { if (row < this.lineCount) (this.rowAmb[row] || (this.rowAmb[row] = new Set())).add(nm); };
+    const mk = (base, tail = '') => ({ verb: `${base}を${A}呼び出す${tail}`, noun: `${base}を${A}呼び出した結果${tail}` });
+    const viaApi = (api, recvText, rank, ev) => {
+      this.note(rank, ev);
+      this.note(0, `辞書: ${apiLabel(api)}`);
+      const text = fill(api.desc, recvText, args);
+      return api.noun ? { verb: `${text} を求める（結果は使われない）`, noun: text } : { verb: text, noun: `「${text}」処理の結果` };
+    };
+    const cands = (name) => {
+      for (const c of candidatesByName(L, name).slice(0, 3)) this.note(this.cur.rank, `候補（推測）: ${apiLabel(c)} — ${fill(c.desc, 'レシーバ', [])}`);
+    };
+
+    if (NEW.has(n.type)) {
+      const c = F(n, 'constructor') || F(n, 'type');
+      const name = c ? c.text.replace(/<[\s\S]*$/, '') : '?';
+      let def = this.findDef(name, CLASSK);
+      let ambNew = null;
+      if (def && L !== 'java') {
+        const r = this.resolvePlain(name, S.plainKinds, n.startIndex);
+        if (r.def && CLASSK.includes(r.def.kind)) def = r.def; else { ambNew = r.amb || `${name} はこの位置から見えるクラス定義に結び付けられない`; def = null; }
+      }
+      if (def) { this.note(0, `クラス ${name} は L${def.line} で定義`); edge(name, def.line, name); }
+      else if (ambNew) { this.note(2, ambNew); ambMark(name); this.unres(name, '同名の定義・再束縛があり生成する型を特定できない', line); }
+      else {
+        const o = this.bound.has(name) || this.importNames.has(name) ? null : S.ctorType(name, this);
+        if (o) this.note(o.rank, `${name} は ${S.label} の標準の型${o.why ? '（' + o.why + '）' : ''}`);
+        else { this.note(0, `型 ${name} の定義はこのファイル内に見つからない（構文上は生成）`); this.unres(name, '型の定義がこのファイル内にない', line); }
+      }
+      const a2 = args.length ? `（引数: ${args.join('、')}）` : '';
+      return { verb: `${name} の新しいインスタンスを作る${a2}`, noun: `${name} の新しいインスタンス${a2}` };
+    }
+
+    let recv = null, name = null;
+    const fn = F(n, 'function');
+    if (n.type === 'method_invocation') { recv = F(n, 'object'); name = F(n, 'name') ? F(n, 'name').text : null; }
+    else if (fn && MEMBER.has(fn.type)) { recv = F(fn, 'object'); const p = F(fn, 'property') || F(fn, 'attribute') || F(fn, 'field'); name = p ? p.text : null; }
+    else if (fn && fn.type === 'identifier') name = fn.text;
+
+    if (!name) {
+      this.note(2, '呼び出し先が式のため特定できない');
+      return mk(`${fn ? this.ex(fn, d + 1) : '式'} `, '（呼び出し先は実行時に決まるため動作は不明）');
+    }
+
+    if (!recv) {
+      const local = this.late ? null : this.lookup(name);
+      let def = null, amb = null, ambCands = [], rank = 0, why = '';
+      if (L === 'java') {
+        // Java: レシーバなしの呼び出しは自クラス（または外側のクラス）のメソッドだけを確定とする。
+        const all = (this.defsByName.get(name) || []).filter((x) => S.plainKinds.includes(x.kind));
+        for (let i = this.classStack.length - 1; i >= 0 && !def; i--) {
+          const own = all.filter((x) => x.container === this.classStack[i]);
+          if (!own.length) continue;
+          const m = own.filter((x) => x.arity === args.length);
+          def = m[0] || own[0];
+          if (own.length > 1 && m.length !== 1) { rank = 1; why = `同名のメソッド ${name} が複数ある（オーバーロード。引数の数だけでは特定できない）`; }
+        }
+        if (!def && all.length) { def = all[0]; rank = 1; why = `同名のメソッド ${name} は別のクラス ${def.container || '?'} にある（継承関係は未確認のため推測）`; }
+      } else if (!(local && local.kind === 'param')) {
+        const r = this.resolvePlain(name, S.plainKinds, n.startIndex);
+        def = r.def; amb = r.amb; ambCands = r.cands || [];
+      }
+      if (amb) {
+        this.note(2, amb);
+        for (const c of ambCands.slice(0, 4)) this.note(2, `候補: L${c.line} の ${name} の定義（確定ではない）`);
+        this.unres(name, '同名の定義・再束縛があり呼び出し先を特定できない', line);
+        ambMark(name);
+        return mk(`${name} `, '（同名の再定義・再代入・引数などがあるため、どの定義が呼ばれるかは断定できない）');
+      }
+      if (def && rank > 0) {
+        this.note(rank, why);
+        this.note(rank, `候補: メソッド ${name} は L${def.line} で定義`);
+        ambMark(name);
+        edge(`${name}（推測: L${def.line}）`, null);
+        return mk(`メソッド ${name}（L${def.line} の定義と推測）`);
+      }
+      if (def) {
+        const isClass = CLASSK.includes(def.kind);
+        if (def.assigned) this.note(0, `変数 ${name} は L${def.line} で関数式を直接代入して宣言され、見える範囲に再代入・再束縛がない`);
+        else this.note(0, `${isClass ? 'クラス' : def.kind === 'method' ? 'メソッド' : '関数'} ${name} は L${def.line} で定義`);
+        edge(def.container ? `${def.container}.${name}` : def.scope ? `${name}（L${def.line}）` : name, def.line, name);
+        if (isClass) { const a2 = args.length ? `（引数: ${args.join('、')}）` : ''; return { verb: `クラス ${name}（L${def.line} で定義）のインスタンスを作る${a2}`, noun: `クラス ${name}（L${def.line} で定義）の新しいインスタンス${a2}` }; }
+        if (def.assigned) return mk(`変数 ${name} に直接代入された関数（L${def.line} で定義）`);
+        return mk(`${def.kind === 'method' ? 'メソッド' : '関数'} ${name}（L${def.line} で定義）`);
+      }
+      if (local) {
+        this.note(2, `${name} は L${local.line} で宣言された変数・引数（中身の関数は特定できない）`);
+        ambMark(name);
+        return mk(`${name} に入っている関数`, '（中身は実行時に決まるため動作は不明）');
+      }
+      const imp = this.importNames.get(name);
+      if (imp) {
+        const api = imp.kind !== 'module' && imp.member ? lookupApi(L, imp.module, imp.member) : null;
+        if (api) return viaApi(api, '', 0, `${name} は L${imp.line} で ${imp.module} から import`);
+        this.note(2, `${name} は L${imp.line} で ${imp.module} から import（定義はこのファイルの外）`);
+        this.unres(name, `import 元 ${imp.module} の定義が必要`, line);
+        edge(`${name}（${imp.module} から import）`, null);
+        return mk(`import された ${name} `, '（定義がこのファイルの外にあるため動作は不明）');
+      }
+      const api = this.bound.has(name) ? null : lookupApi(L, '', name);
+      if (api) return viaApi(api, '', 0, `${name} は ${S.label} の組み込み（このファイル内で再定義されていない）`);
+      this.note(2, `${name} の定義がこのファイル内に見つからない`);
+      this.unres(name, '定義が見つからない', line);
+      ambMark(name);
+      cands(name);
+      return mk(`${name} `, '（定義が見つからないため動作は不明）');
+    }
+
+    // レシーバ付き
+    if (this.isSelf(recv)) {
+      const cls = this.classStack.length ? this.classStack[this.classStack.length - 1] : null;
+      const own = this.findDef(name, ['method', 'function'], cls);
+      const any = own || this.findDef(name, ['method']);
+      if (own) { this.note(0, `メソッド ${name} は L${own.line} で定義（クラス ${cls}）`); edge(`${cls}.${name}`, own.line, name); return mk(`自身のメソッド ${name}（L${own.line} で定義）`); }
+      if (any) { this.note(1, `同名のメソッド ${name} が L${any.line} にある（同じクラスかは未確認）`); ambMark(name); edge(`${name}（推測: L${any.line}）`, null); return mk(`自身のメソッド ${name}（L${any.line} の定義と推測）`); }
+      this.note(2, `メソッド ${name} の定義がこのファイル内に見つからない（継承元などの可能性）`);
+      this.unres(`${cls || 'this'}.${name}`, '自身のメソッドの定義が見つからない', line);
+      return mk(`自身のメソッド ${name} `, '（定義が見つからないため動作は不明）');
+    }
+    const rt = this.ex(recv, d + 1);
+    const ty = this.typeOf(recv);
+    if (ty && ty.user) {
+      const def = this.findDef(name, ['method', 'function', 'constructor'], ty.owner);
+      if (def) {
+        this.note(ty.rank, ty.ev); this.note(ty.rank, `メソッド ${name} は L${def.line} で定義（${ty.owner}）`);
+        if (ty.rank === 0) edge(`${ty.owner}.${name}`, def.line, name); else { ambMark(name); edge(`${ty.owner}.${name}（推測: L${def.line}）`, null); }
+        return mk(`${rt} のメソッド ${name}（${ty.owner}、L${def.line} ${ty.rank === 0 ? 'で定義' : 'の定義と推測'}）`);
+      }
+      this.note(2, `${ty.owner} の中にメソッド ${name} の定義が見つからない（継承元などの可能性）`);
+      this.unres(`${ty.owner}.${name}`, '型の中に定義が見つからない', line);
+      ambMark(name);
+      return mk(`${rt}（${ty.owner}）の ${name} メソッド`, '（定義が見つからないため動作は不明）');
+    }
+    if (ty) {
+      const api = lookupApi(L, ty.owner, name);
+      if (api) return viaApi(api, rt, ty.rank, ty.ev);
+      this.note(2, ty.ev); this.note(2, `辞書に ${ty.owner}.${name} が未収録`);
+      this.unres(`${ty.owner}.${name}`, '辞書未収録', line);
+      ambMark(name);
+      return mk(`${rt}（${ty.owner}）の ${name} メソッド`, '（辞書未収録のため具体的な動作は不明）');
+    }
+    this.note(2, `${clip(recv.text, 24)} の型が解決できない`);
+    this.unres(`${clip(recv.text, 24)}.${name}`, 'レシーバの型が未解決', line);
+    ambMark(name);
+    cands(name);
+    return mk(`${rt} の ${name} メソッド`, '（型が未解決または辞書未収録のため具体的な動作は不明）');
+  }
+
+  // ---- 字幕の記録 ----
+  say(n, text) { this.sayRow(n.startPosition.row, text, n.endPosition.row); }
+  sayRow(row, text, endRow = row) {
+    if (row >= 0 && row < this.lineCount) {
+      let c = this.caps[row];
+      if (!c) c = this.caps[row] = { parts: [], rank: 0, ev: [] };
+      if (c.parts.length < 4) c.parts.push(text);
+      let rank = this.cur.rank;
+      const ev = this.cur.ev.slice();
+      if (this.errRows.has(row)) { rank = Math.max(rank, 1); ev.push('構文エラーの範囲またはその近くのため推測'); }
+      if (rank > c.rank) c.rank = rank;
+      for (const e of ev) if (c.ev.length < 12 && !c.ev.includes(e)) c.ev.push(e);
+      const last = Math.min(endRow, this.lineCount - 1);
+      for (let r = row + 1; r <= last; r++) this.contOf[r] = row;
+      if (!this.fnStack.length && !this.late && this.order.length < 80) this.order.push({ line: row + 1, text: clip(text, 90) });
+    }
+    this.cur = { rank: 0, ev: [] };
+    this.drain();
+  }
+  drain() {
+    while (this.pending.length) {
+      const p = this.pending.shift();
+      const row = p.node.startPosition.row;
+      if (!this.caps[row]) {
+        const pl = this.paramList(F(p.node, 'parameters') || F(p.node, 'parameter')).map((x) => x.name).join('、') || 'なし';
+        let text;
+        if (p.how === 'assigned' && p.name) {
+          this.note(0, `構文: 変数 ${p.name} の初期化式・代入の右辺そのものが関数式（ラムダ）`);
+          text = `変数 ${p.name} に直接代入される関数値（無名関数）の定義（引数: ${pl}）`;
+        } else if (p.how === 'named' && p.name) {
+          this.note(0, `構文: この関数式・メソッド自身が ${p.name} という名前を持つ`);
+          text = `関数（メソッド） ${p.name} の定義（引数: ${pl}）`;
+        } else {
+          const via = this.passedTo(p.node);
+          this.note(0, `構文: 名前を持たない関数式（ラムダ）${via ? '。' + via : ''}`);
+          this.note(0, 'この行より前にある変数名は式全体の結果を受け取るもので、この関数の名前ではない');
+          text = `無名関数（ラムダ）の定義（引数: ${pl}）${via ? `。${via}（渡した先でいつ・何回呼ばれるかはこの行からは断定しない）` : ''}`;
+        }
+        this.sayRow(row, text, p.node.endPosition.row);
+      }
+      this.fnBody(p.node, p.name, p.how);
+    }
+  }
+  fnBody(n, name, how) {
+    const body = F(n, 'body');
+    if (!body) return;
+    const line = n.startPosition.row + 1;
+    const pl = this.paramList(F(n, 'parameters') || F(n, 'parameter'));
+    const cls = this.classStack.length ? this.classStack[this.classStack.length - 1] : null;
+    this.scopes.push(new Map());
+    let label;
+    if (!name) label = `無名関数（L${line}）`;
+    else if (how === 'assigned') label = `${name}（L${line} で変数に代入された関数値）`;
+    else label = cls && !this.fnStack.length ? `${cls}.${name}` : name;
+    this.fnStack.push(label);
+    for (const p of pl) this.declVar(p.name, p.typeNode && this.spec.resolveType ? this.spec.resolveType(p.typeNode.text, this) : null, line, 'param');
+    if (BLOCKS.has(body.type)) this.walk(body);
+    this.fnStack.pop();
+    this.scopes.pop();
+  }
+
+  walk(n) {
+    if (!n) return;
+    if (n.type === 'ERROR') { for (const c of named(n)) this.walk(c); return; }
+    const h = this.spec.handlers[n.type];
+    if (h) {
+      this.cur = { rank: 0, ev: [] };
+      if (typeof h === 'string') this[h](n); else h(n, this);
+      this.drain();
+      return;
+    }
+    if (/_statement$|_declaration$|_definition$/.test(n.type)) {
+      this.note(2, `構文 ${n.type} の説明規則が未収録`);
+      this.say(n, `（この構文の説明は未対応: ${n.type}）`);
+    }
+    for (const c of named(n)) this.walk(c);
+  }
+
+  // ---- 文の説明（言語共通の部品）----
+  annots(n, nameRow) {
+    const mods = named(n).find((c) => c.type === 'modifiers');
+    if (!mods) return;
+    for (const a of named(mods)) {
+      if ((a.type === 'marker_annotation' || a.type === 'annotation') && a.startPosition.row < nameRow) {
+        this.sayRow(a.startPosition.row, `アノテーション ${clip(a.text, 30)}（下の宣言への付加情報${a.text === '@Override' ? '。親の型のメソッドを上書きしている印' : ''}）`);
+      }
+    }
+  }
+  hClass(n) {
+    const nameN = F(n, 'name'), name = nameN ? nameN.text : '（無名）';
+    const kind = { interface_declaration: 'インターフェース', enum_declaration: '列挙型', record_declaration: 'レコード' }[n.type] || 'クラス';
+    const sup = F(n, 'superclass') || F(n, 'superclasses') || named(n).find((c) => c.type === 'class_heritage');
+    const itf = F(n, 'interfaces');
+    let text = `${kind} ${name} の定義`;
+    if (sup) text += `（継承元: ${clip(sup.text.replace(/^\s*extends\s+/, '').replace(/^\(|\)$/g, ''), 30)}）`;
+    if (itf) text += `（${clip(itf.text, 30)}）`;
+    const row = (nameN || n).startPosition.row;
+    this.annots(n, row);
+    this.count('class');
+    this.sayRow(row, text, n.endPosition.row);
+    this.classStack.push(name);
+    this.scopes.push(new Map());
+    const saveFn = this.fnStack; this.fnStack = [];
+    if (this.spec.preClass) this.spec.preClass(n, this);
+    this.walk(F(n, 'body'));
+    this.fnStack = saveFn;
+    this.scopes.pop();
+    this.classStack.pop();
+  }
+  hFunc(n) {
+    const S = this.spec, nameN = F(n, 'name'), name = nameN ? nameN.text : '（無名）';
+    const row = (nameN || n).startPosition.row;
+    const cls = this.classStack.length ? this.classStack[this.classStack.length - 1] : null;
+    const def = (this.defsByName.get(name) || []).find((d) => d.line === row + 1);
+    const kind = def ? def.kind : cls ? 'method' : 'function';
+    const pl = this.paramList(F(n, 'parameters'));
+    const pTxt = pl.length ? pl.map((p) => p.name + (p.typeNode ? `（${clip(p.typeNode.text, 20)}）` : '')).join('、') : 'なし';
+    const head = n.text.slice(0, Math.max(0, (nameN ? nameN.startIndex : n.startIndex) - n.startIndex));
+    let label;
+    if (n.type === 'constructor_declaration' || (kind !== 'function' && (name === 'constructor' || name === '__init__'))) label = `クラス ${cls || ''} のコンストラクタ（インスタンス生成時に実行される初期化処理）の定義`;
+    else if (S.id === 'java' && name === 'main' && /\bstatic\b/.test(head)) label = 'メソッド main の定義（プログラムの開始点）';
+    else label = `${/\basync\b/.test(head) ? '非同期' : ''}${kind === 'function' ? '関数' : 'メソッド'} ${name} の定義${/\bstatic\b/.test(head) ? '（static: インスタンスなしで呼べる）' : ''}`;
+    const ret = S.id === 'java' ? F(n, 'type') : F(n, 'return_type');
+    this.annots(n, row);
+    this.count('function');
+    this.sayRow(row, `${label}（引数: ${pTxt}${ret ? `、戻り値の型: ${clip(ret.text, 24)}` : ''}）`, n.endPosition.row);
+    this.fnBody(n, name);
+  }
+  hVarDecl(n) {
+    const row = (F(n, 'type') || named(n).find((c) => c.type === 'variable_declarator') || n).startPosition.row;
+    this.annots(n, row);
+    const text = this.declText(n);
+    this.sayRow(row, text, n.endPosition.row);
+  }
+  declText(n) {
+    const S = this.spec, out = [];
+    const tyN = F(n, 'type');
+    const isField = n.type === 'field_declaration';
+    const mods = named(n).find((c) => c.type === 'modifiers');
+    const modT = mods ? mods.text : '';
+    const kw = kids(n)[0] ? kids(n)[0].text : 'var';
+    for (const dcl of named(n)) {
+      if (dcl.type !== 'variable_declarator') continue;
+      const nm = F(dcl, 'name'), v = F(dcl, 'value');
+      if (!nm) continue;
+      const name = nm.text, line = dcl.startPosition.row + 1;
+      let ty = null, head, reassigned = false;
+      if (tyN) {
+        const tt = tyN.text;
+        ty = tt === 'var' ? this.valueType(v) : S.resolveType ? S.resolveType(tt, this) : null;
+        head = `${isField ? 'フィールド' : '変数'} ${name}（${tt === 'var' ? '型は右辺から決まる' : clip(tt, 28) + ' 型'}${/\bfinal\b/.test(modT) ? '、final: 再代入不可' : ''}${/\bstatic\b/.test(modT) ? '、static: クラスで共有' : ''}）`;
+      } else {
+        ty = this.valueType(v);
+        head = `${kw === 'const' ? '定数（再代入不可の変数）' : '変数'} ${clip(name, 30)}`;
+        rea

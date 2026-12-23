@@ -1,0 +1,386 @@
+t' || r.kind === 'other' ? r.conf || 'unknown' : null;
+    const ev = conf ? ['簡易解析（行頭の語と辞書の照合。構文木なし）のため確定しない'] : [];
+    if (r.kind === 'stmt' && structure.length < 200 && /開始|作成する|取り出す（|追加する（|更新する（|削除する（/.test(r.sub)) structure.push({ name: clip(t, 40), kind: 'block', line: i + 1, endLine: i + 1, container: null, depth: 0 });
+    out.push({ n: i + 1, text, sub: r.sub, conf, kind: r.kind, ev, ids: (text.match(/[A-Za-z_][\w-]*/g) || []).slice(0, 20) });
+  }
+  return { lines: out, structure };
+}
+<<<END FILE>>>
+<<<FILE src/core/zip.js>>>
+// 安全な ZIP 読込。中央ディレクトリを自前で検証し、DEFLATE は少しずつ投入して出力量を監視する。
+// 展開器（fflate の Inflate クラス）は呼び出し側から注入する。ファイルシステムには一切書き込まない。
+import { LIMITS } from './limits.js';
+import { EXT } from './detect.js';
+
+const TEXT_EXT = new Set(Object.keys(EXT).concat(['json', 'md', 'txt', 'xml', 'yml', 'yaml', 'properties']));
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; }
+  return t;
+})();
+export function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+export class ZipError extends Error {
+  constructor(message) { super(message); this.name = 'ZipError'; }
+}
+
+export function isZip(bytes) {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 3 || bytes[2] === 5) && (bytes[3] === 4 || bytes[3] === 6);
+}
+
+// パスの検証。危険なら ZipError（アーカイブ全体を拒否）。
+export function safePath(name, maxLen = LIMITS.zipMaxPathLen) {
+  if (name.includes('\0')) throw new ZipError('ZIP 内に不正なファイル名（NUL 文字）があります');
+  const p = name.replace(/\\/g, '/');
+  if (p.length > maxLen) throw new ZipError('ZIP 内のファイル名が長すぎます');
+  if (p.startsWith('/') || /^[A-Za-z]:/.test(p)) throw new ZipError(`ZIP 内に絶対パスがあります（拒否）: ${p.slice(0, 60)}`);
+  const segs = p.split('/');
+  if (segs.some((s) => s === '..')) throw new ZipError(`ZIP 内に親ディレクトリへ出るパスがあります（拒否）: ${p.slice(0, 60)}`);
+  return segs.filter((s) => s && s !== '.').join('/');
+}
+
+export function readZip(bytes, opts = {}) {
+  const L = { ...LIMITS, ...(opts.limits || {}) };
+  const Inflate = opts.Inflate;
+  if (!(bytes instanceof Uint8Array)) throw new ZipError('ZIP データの形式が不正です');
+  if (bytes.length > L.zipMaxBytes) throw new ZipError(`ZIP が大きすぎます（上限 ${Math.floor(L.zipMaxBytes / 1048576)}MB）`);
+  if (bytes.length < 22) throw new ZipError('ZIP として読めません（短すぎます）');
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (o) => dv.getUint16(o, true), u32 = (o) => dv.getUint32(o, true);
+
+  // 終端レコード（EOCD）を末尾から探す
+  let eocd = -1;
+  for (let i = bytes.length - 22, stop = Math.max(0, bytes.length - 22 - 65535); i >= stop; i--) {
+    if (u32(i) === 0x06054b50 && i + 22 + u16(i + 20) <= bytes.length) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new ZipError('ZIP の終端レコードが見つかりません（破損または ZIP ではありません）');
+  if (u16(eocd + 4) !== 0 || u16(eocd + 6) !== 0) throw new ZipError('分割 ZIP には対応していません');
+  const count = u16(eocd + 10), cdSize = u32(eocd + 12), cdOff = u32(eocd + 16);
+  if (count !== u16(eocd + 8)) throw new ZipError('分割 ZIP には対応していません');
+  if (count === 0xffff || cdOff === 0xffffffff || cdSize === 0xffffffff) throw new ZipError('ZIP64 形式には対応していません');
+  if (eocd >= 20 && u32(eocd - 20) === 0x07064b50) throw new ZipError('ZIP64 形式には対応していません');
+  if (count > L.zipMaxEntries) throw new ZipError(`ZIP 内のエントリが多すぎます（${count} 件、上限 ${L.zipMaxEntries} 件）`);
+  if (cdOff + cdSize > eocd) throw new ZipError('ZIP の中央ディレクトリの位置が不正です（破損）');
+
+  const dec = new TextDecoder('utf-8', { fatal: false });
+  const entries = [], skipped = [], offsets = new Set(), names = new Set();
+  let p = cdOff, declared = 0;
+  for (let i = 0; i < count; i++) {
+    if (p + 46 > eocd || u32(p) !== 0x02014b50) throw new ZipError('ZIP の中央ディレクトリが壊れています');
+    const flags = u16(p + 8), method = u16(p + 10), crc = u32(p + 16), csize = u32(p + 20), usize = u32(p + 24);
+    const nl = u16(p + 28), el = u16(p + 30), cl = u16(p + 32), attr = u32(p + 38), off = u32(p + 42);
+    if (p + 46 + nl + el + cl > eocd) throw new ZipError('ZIP の中央ディレクトリが壊れています');
+    const rawName = dec.decode(bytes.subarray(p + 46, p + 46 + nl));
+    p += 46 + nl + el + cl;
+    const path = safePath(rawName, L.zipMaxPathLen);
+    if (csize === 0xffffffff || usize === 0xffffffff || off === 0xffffffff) throw new ZipError('ZIP64 形式には対応していません');
+    if (rawName.endsWith('/') || rawName.endsWith('\\') || !path) continue;
+    if (offsets.has(off)) throw new ZipError('ZIP 内で複数のエントリが同じデータを指しています（拒否）');
+    offsets.add(off);
+    declared += usize;
+    if (declared > L.zipMaxTotalBytes) throw new ZipError(`ZIP の展開後サイズの合計が上限（${Math.floor(L.zipMaxTotalBytes / 1048576)}MB）を超えます`);
+    const ext = (/\.([A-Za-z0-9]+)$/.exec(path) || [])[1];
+    let reason = null;
+    if (names.has(path)) reason = '同名のエントリが重複';
+    else if (flags & 1) reason = '暗号化されている';
+    else if (((attr >>> 16) & 0xf000) === 0xa000) reason = 'シンボリックリンク';
+    else if (!ext || !TEXT_EXT.has(ext.toLowerCase())) reason = '対象外の種類（拡張子）';
+    else if (usize > L.zipMaxFileBytes) reason = `大きすぎる（上限 ${Math.floor(L.zipMaxFileBytes / 1024)}KB）`;
+    else if (method !== 0 && method !== 8) reason = `未対応の圧縮方式（${method}）`;
+    else if (method === 8 && typeof Inflate !== 'function') reason = '展開器がない';
+    names.add(path);
+    if (reason) { skipped.push({ path, reason }); continue; }
+    entries.push({ path, method, crc, csize, usize, off });
+  }
+
+  const files = [];
+  let total = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (opts.deadline && Date.now() > opts.deadline) throw new ZipError('ZIP の展開が時間制限を超えました');
+    if (opts.onProgress && i % 50 === 0) opts.onProgress(i, entries.length);
+    if (e.off + 30 > cdOff || u32(e.off) !== 0x04034b50) throw new ZipError('ZIP のローカルヘッダが壊れています');
+    const start = e.off + 30 + u16(e.off + 26) + u16(e.off + 28);
+    if (start + e.csize > cdOff) throw new ZipError('ZIP のデータ範囲が不正です（破損）');
+    const comp = bytes.subarray(start, start + e.csize);
+    let data;
+    if (e.method === 0) {
+      if (e.csize !== e.usize) { skipped.push({ path: e.path, reason: 'サイズ情報が矛盾' }); continue; }
+      data = comp;
+    } else {
+      const chunks = [];
+      let got = 0, failed = null;
+      try {
+        const inf = new Inflate();
+        inf.ondata = (chunk) => {
+          got += chunk.length;
+          if (got > e.usize) throw new ZipError(`ZIP 内の ${e.path.slice(0, 60)} が宣言サイズを超えて展開されました（ZIP 爆弾の疑い。拒否）`);
+          chunks.push(chunk);
+        };
+        const STEP = 8192;
+        if (comp.length === 0) inf.push(new Uint8Array(0), true);
+        for (let o = 0; o < comp.length; o += STEP) inf.push(comp.subarray(o, Math.min(o + STEP, comp.length)), o + STEP >= comp.length);
+      } catch (err) {
+        if (err instanceof ZipError) throw err;
+        failed = '圧縮データが壊れている';
+      }
+      if (!failed && got !== e.usize) failed = 'サイズ情報が矛盾';
+      if (failed) { skipped.push({ path: e.path, reason: failed }); continue; }
+      data = new Uint8Array(got);
+      let o = 0;
+      for (const c of chunks) { data.set(c, o); o += c.length; }
+    }
+    total += data.length;
+    if (total > L.zipMaxTotalBytes) throw new ZipError('ZIP の展開後サイズの合計が上限を超えました');
+    if (crc32(data) !== e.crc) { skipped.push({ path: e.path, reason: 'CRC 不一致（破損）' }); continue; }
+    if (data.indexOf(0) !== -1) { skipped.push({ path: e.path, reason: 'バイナリデータ' }); continue; }
+    files.push({ path: e.path, text: dec.decode(data).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), size: data.length });
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { files, skipped, total, entryCount: count };
+}
+<<<END FILE>>>
+<<<FILE src/core/project.js>>>
+// プロジェクト（ZIP 内の複数ファイル）の索引、ファイル間の定義解決、検索。すべてメモリ内のみ。
+import { LIMITS } from './limits.js';
+import { langFromPath } from './detect.js';
+
+const TREE_LANGS = new Set(['java', 'javascript', 'python', 'typescript']);
+
+export function createProject(files) {
+  const map = new Map();
+  for (const f of files) map.set(f.path, { text: f.text, size: f.size || f.text.length, lang: langFromPath(f.path) });
+  return { files: map, index: new Map(), notIndexed: [] };
+}
+
+export function listFiles(project) {
+  return Array.from(project.files.entries()).map(([path, f]) => ({ path, lang: f.lang, size: f.size, indexed: project.index.has(path) }));
+}
+
+// analyzeFn(path, text) は解析結果（defs / imports を含む）を返す非同期関数。
+export async function indexProject(project, analyzeFn, onProgress) {
+  let n = 0;
+  for (const [path, f] of project.files) {
+    if (!TREE_LANGS.has(f.lang)) continue;
+    if (n >= LIMITS.indexMaxFiles || f.text.length > LIMITS.indexMaxFileChars) { project.notIndexed.push(path); continue; }
+    n++;
+    if (onProgress) onProgress(n, path);
+    try {
+      const r = await analyzeFn(path, f.text);
+      project.index.set(path, { lang: r.lang, defs: r.defs || [], imports: (r.overview && r.overview.imports) || [] });
+    } catch {
+      project.notIndexed.push(path);
+    }
+  }
+  return project;
+}
+
+const dirname = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+function normalize(p) {
+  const out = [];
+  for (const s of p.split('/')) {
+    if (!s || s === '.') continue;
+    if (s === '..') { if (!out.length) return null; out.pop(); } else out.push(s);
+  }
+  return out.join('/');
+}
+
+export function resolveImport(project, fromPath, imp, lang) {
+  const has = (p) => p !== null && project.files.has(p);
+  const mod = imp.module || '';
+  if (lang === 'javascript' || lang === 'typescript') {
+    if (!mod.startsWith('.')) return null;
+    const base = normalize((dirname(fromPath) ? dirname(fromPath) + '/' : '') + mod);
+    if (base === null) return null;
+    for (const s of ['', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '/index.js', '/index.ts']) if (has(base + s)) return base + s;
+    return null;
+  }
+  if (lang === 'python') {
+    const dots = (/^\.+/.exec(mod) || [''])[0].length;
+    const rel = mod.slice(dots).split('.').filter(Boolean).join('/');
+    const tails = [];
+    for (const r of imp.member && imp.member !== '*' ? [rel ? `${rel}/${imp.member}` : imp.member, rel] : [rel]) if (r) tails.push(`${r}.py`, `${r}/__init__.py`);
+    let dir = dirname(fromPath);
+    if (dots > 0) {
+      for (let i = 1; i < dots; i++) dir = dirname(dir);
+      for (const t of tails) { const p = normalize((dir ? dir + '/' : '') + t); if (has(p)) return p; }
+      return null;
+    }
+    for (;;) {
+      for (const t of tails) { const p = (dir ? dir + '/' : '') + t; if (has(p)) return p; }
+      if (!dir) break;
+      dir = dirname(dir);
+    }
+    for (const t of tails) for (const p of project.files.keys()) if (p.endsWith('/' + t)) return p;
+    return null;
+  }
+  if (lang === 'java') {
+    if (mod.endsWith('.*')) return null;
+    const tail = mod.split('.').join('/') + '.java';
+    for (const p of project.files.keys()) if (p === tail || p.endsWith('/' + tail)) return p;
+    return null;
+  }
+  return null;
+}
+
+// ある解析結果について、import と未解決名をプロジェクト内の定義に結び付ける。
+export function crossLinks(project, path, analysis) {
+  const links = [];
+  const lang = analysis.lang;
+  const seen = new Set();
+  for (const imp of (analysis.overview && analysis.overview.imports) || []) {
+    const file = resolveImport(project, path, imp, lang);
+    if (!file) { links.push({ name: imp.local || imp.module, module: imp.module, file: null, line: null, conf: 'unknown', note: 'プロジェクト内に対応するファイルが見つからない（外部ライブラリ等の可能性）' }); continue; }
+    const idx = project.index.get(file);
+    const want = imp.member && imp.member !== '*' && imp.member !== 'default' ? imp.member : null;
+    const def = idx && want ? idx.defs.find((d) => d.name === want) : null;
+    seen.add(imp.local);
+    links.push({ name: imp.local || imp.module, module: imp.module, file, line: def ? def.line : null, conf: 'confirmed', note: def ? `${file} の L${def.line} で定義（import 文とファイル名の対応による）` : `${file} に対応（ファイル内の定義位置は特定できない）` });
+  }
+  const dir = dirname(path);
+  for (const u of ((analysis.overview && analysis.overview.unresolved) || []).slice(0, 200)) {
+    const name = u.name.split('.').pop();
+    const head = u.name.split('.')[0];
+    if (seen.has(u.name) || seen.has(head)) continue;
+    seen.add(u.name);
+    if (lang === 'java') {
+      const same = (dir ? dir + '/' : '') + head + '.java';
+      if (project.files.has(same) && same !== path) {
+        const idx = project.index.get(same);
+        const def = idx ? idx.defs.find((d) => d.name === name) : null;
+        links.push({ name: u.name, module: '（同じパッケージ）', file: same, line: def ? def.line : null, conf: 'guess', note: `同じディレクトリの ${head}.java（同一パッケージと推測）` });
+        continue;
+      }
+    }
+    let n = 0;
+    for (const [file, idx] of project.index) {
+      if (file === path) continue;
+      for (const d of idx.defs) {
+        if (d.name === name && n < 3) { n++; links.push({ name: u.name, module: '', file, line: d.line, conf: 'guess', note: `同名の定義の候補（名前の一致のみ。呼び出し先とは限らない）` }); }
+      }
+    }
+  }
+  return links.slice(0, 300);
+}
+
+export function searchProject(project, query, limit = LIMITS.searchMaxResults) {
+  const q = String(query || '').trim();
+  const res = { defs: [], refs: [], truncated: false };
+  if (!q || q.length > 100) return res;
+  const ql = q.toLowerCase();
+  const exact = [], partial = [];
+  for (const [file, idx] of project.index) {
+    for (const d of idx.defs) {
+      const nl = d.name.toLowerCase();
+      if (nl === ql) exact.push({ name: d.name, kind: d.kind, file, line: d.line, container: d.container });
+      else if (ql.length >= 2 && nl.includes(ql)) partial.push({ name: d.name, kind: d.kind, file, line: d.line, container: d.container });
+    }
+  }
+  res.defs = exact.concat(partial).slice(0, limit);
+  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(^|[^A-Za-z0-9_$])${esc}($|[^A-Za-z0-9_$])`);
+  outer: for (const [file, f] of project.files) {
+    if (!f.text.includes(q)) continue;
+    const lines = f.text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].includes(q) && re.test(lines[i])) {
+        if (res.refs.length >= limit) { res.truncated = true; break outer; }
+        res.refs.push({ file, line: i + 1, text: lines[i].trim().slice(0, 120) });
+      }
+    }
+  }
+  return res;
+}
+<<<END FILE>>>
+<<<FILE src/core/analyze.js>>>
+// 解析パイプライン: 入力検証 → 言語判定 → 構文木 → 規則照合 → 行字幕 → 全体概要。
+// 構文解析器は getParser(lang) として注入する（ブラウザでは worker.js、テストでは Node から）。
+import { LIMITS } from './limits.js';
+import { detectLanguage, LANG_LABELS } from './detect.js';
+import { Engine } from './explain.js';
+import { java } from './lang-java.js';
+import { javascript } from './lang-javascript.js';
+import { python } from './lang-python.js';
+import { analyzeSimple } from './simple.js';
+
+export const TREE = { java, javascript, python };
+const SIMPLE = new Set(['sql', 'html', 'css']);
+
+export class InputError extends Error {
+  constructor(message) { super(message); this.name = 'InputError'; }
+}
+
+export function validateText(text) {
+  if (typeof text !== 'string') throw new InputError('入力がテキストではありません');
+  if (text.length > LIMITS.maxTextChars) throw new InputError(`入力が大きすぎます（${text.length} 文字、上限 ${LIMITS.maxTextChars} 文字）`);
+  if (text.includes('\0')) throw new InputError('バイナリデータのようです（テキストとして読めません）');
+  const norm = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = norm.split('\n');
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  if (lines.length > LIMITS.maxLines) throw new InputError(`行数が多すぎます（${lines.length} 行、上限 ${LIMITS.maxLines} 行）`);
+  return { norm, lines };
+}
+
+function countErrors(n, cap = 500) {
+  let c = 0;
+  const has = (x) => (typeof x.hasError === 'function' ? x.hasError() : !!x.hasError);
+  const miss = (x) => (typeof x.isMissing === 'function' ? x.isMissing() : !!x.isMissing);
+  const go = (x) => {
+    if (c >= cap) return;
+    if (x.type === 'ERROR' || miss(x)) c += 1 + (x.endPosition.row - x.startPosition.row);
+    if (!has(x)) return;
+    for (const k of x.children) if (k) go(k);
+  };
+  go(n);
+  return c;
+}
+
+function stats(lines) {
+  const s = { total: lines.length, meaningful: 0, confirmed: 0, guess: 0, unknown: 0, blank: 0, comment: 0, structural: 0 };
+  for (const l of lines) {
+    if (l.kind === 'stmt' || l.kind === 'other' || l.kind === 'err') { s.meaningful++; s[l.conf || 'unknown']++; }
+    else if (l.kind === 'blank') s.blank++;
+    else if (l.kind === 'comment') s.comment++;
+    else s.structural++;
+  }
+  return s;
+}
+
+function emptyOverview() {
+  return { structure: [], order: [], calls: [], unresolved: [], imports: [], counts: {} };
+}
+
+export async function analyzeText({ path = '', text, langOverride = '', getParser }) {
+  const { norm, lines } = validateText(text);
+  const warnings = [];
+  let detection, lang;
+  if (langOverride) {
+    lang = langOverride;
+    detection = { lang, confidence: 'manual', method: '手動指定', candidates: [] };
+  } else {
+    detection = detectLanguage(path, norm);
+    lang = detection.lang;
+    if (lang && detection.confidence === 'low') {
+      const tries = detection.candidates.map((c) => c.lang).filter((l) => TREE[l]).slice(0, 3);
+      if (tries.length > 1 && getParser) {
+        let best = null;
+        for (const l of tries) {
+          const parser = await getParser(l);
+          const tree = parser.parse(norm);
+          const errs = countErrors(tree.rootNode);
+          if (tree.delete) tree.delete();
+          if (!best || errs < best.errs) best = { lang: l, errs };
+        }
+        if (best && TREE[lang]) lang = best.lang;
+        detection = { ...detection, lang, method: '特徴量＋構文解析の試行' };
+      }
+      warnings.push(`言語の自動判定は不確実です（${LANG_LABELS[lang] || lang} と推測）。違う場合は言語を手動で選び直してください。`);
+    }
+  }
+  const base = { path, lang: lang || 'unknown', langLabel: LANG_LABELS[lang] || '不明', detection, warnings, errors: [], defs: [], decls: [] };
+
+  if (!lang || (!TREE[lang] && !SIMPLE.has(lan

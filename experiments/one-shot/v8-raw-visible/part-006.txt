@@ -1,0 +1,193 @@
+ = [
+    '<form>',
+    '<fieldset disabled>',
+    '<legend><button>A</button></legend>',
+    '<button>B</button>',
+    '<input type="submit" value="C">',
+    '</fieldset>',
+    '</form>',
+  ].join('\n');
+  const f = await html(src);
+  aligned(f, src);
+  assert.match(f.lines[2].sub, /送信を試みます/);
+  assert.match(f.lines[3].sub, /L2 の fieldset が disabled/);
+  assert.doesNotMatch(f.lines[3].sub, /送信を試みます/);
+  assert.match(f.lines[4].sub, /L2 の fieldset が disabled/);
+  assert.match(f.lines[0].sub, /送信ボタンは L3/);
+});
+
+test('v8: form 属性は form 要素を指すときだけ所属とする', async () => {
+  const src = [
+    '<div id="not-form"></div>',
+    '<button form="not-form">No</button>',
+    '<button form="none" type="submit">X</button>',
+    '<form id="real"></form>',
+    '<button form="real">Yes</button>',
+    '<input name="q" form="not-form">',
+  ].join('\n');
+  const r = await html(src);
+  aligned(r, src);
+  const L = (n) => r.lines[n - 1];
+  assert.match(L(2).sub, /form 要素ではない/);
+  assert.match(L(2).sub, /どのフォームにも属しません/);
+  assert.match(L(2).sub, /押してもフォーム送信は起きません/);
+  assert.doesNotMatch(L(2).sub, /属します|送信を試みます|送信ボタンを作ります/);
+  assert.ok(!(L(2).jump || []).some((j) => /フォーム/.test(j.label)));
+  assert.match(L(3).sub, /見つからない/);
+  assert.match(L(3).sub, /どのフォームにも属しません/);
+  assert.doesNotMatch(L(3).sub, /属します|送信を試みます/);
+  assert.ok(!(L(3).jump || []).some((j) => /フォーム/.test(j.label)));
+  assert.match(L(4).sub, /送信ボタンは L5/);
+  assert.match(L(5).sub, /L4 のフォームの送信を試みます/);
+  assert.ok(L(5).jump.some((j) => j.line === 4));
+  assert.match(L(6).sub, /form 要素ではない/);
+  const issues = r.overview.html.issues;
+  assert.ok(issues.some((x) => x.line === 2 && /form 要素ではない/.test(x.text)));
+  assert.ok(issues.some((x) => x.line === 3 && /form="none"/.test(x.text)));
+  assert.ok(issues.some((x) => x.line === 6 && /form 要素ではない/.test(x.text)));
+  assert.ok(!issues.some((x) => x.line === 5));
+});
+
+test('v8: label はラベルを付けられる部品にだけ結び付ける', async () => {
+  const src = [
+    '<label for="nonfield">Name</label>',
+    '<div id="nonfield"></div>',
+    '<label for="secret">Hidden</label>',
+    '<input id="secret" type="hidden">',
+    '<label>内 <input type="hidden" name="t"></label>',
+    '<label for="ok">OK</label>',
+    '<input id="ok">',
+    '<label>ボタン <button type="button">押す</button></label>',
+  ].join('\n');
+  const r = await html(src);
+  aligned(r, src);
+  const L = (n) => r.lines[n - 1];
+  assert.doesNotMatch(L(1).sub, /結び付けます/);
+  assert.match(L(1).sub, /ラベルを付けられる部品ではない/);
+  assert.ok(!(L(1).jump || []).length);
+  assert.doesNotMatch(L(2).sub, /ラベル/);
+  assert.doesNotMatch(L(3).sub, /結び付けます/);
+  assert.match(L(3).sub, /type="hidden"/);
+  assert.doesNotMatch(L(4).sub, /この部品の説明になります/);
+  assert.doesNotMatch(L(5).sub, /の説明になります/);
+  assert.match(L(5).sub, /結び付く入力欄はありません/);
+  assert.match(L(6).sub, /id「ok」の入力欄（L7）に結び付けます/);
+  assert.match(L(7).sub, /L6 のラベル「OK」/);
+  assert.match(L(8).sub, /中にある部品（L8）/);
+  const issues = r.overview.html.issues;
+  assert.ok(issues.some((x) => x.line === 1 && /ラベルは結び付きません/.test(x.text)));
+  assert.ok(issues.some((x) => x.line === 3 && /hidden/.test(x.text)));
+  assert.ok(!issues.some((x) => x.line === 6));
+});
+
+test('v8: 見出しは階層を述べ、文字の大きさを断定しない', async () => {
+  const r = await html('<h1>A</h1>\n<h2>B</h2>');
+  for (const l of r.lines) {
+    assert.doesNotMatch(l.sub, /いちばん大きい|番目の大きさ/);
+    assert.match(l.sub, /階層/);
+    assert.match(l.sub, /CSS で決まります/);
+    assert.equal(l.conf, 'confirmed');
+  }
+  assert.match(r.lines[0].sub, /「A」という見出し（h1。6 段階のうちいちばん上の階層/);
+  assert.match(r.lines[1].sub, /上から 2 番目の階層/);
+});
+
+test('v8: title は文脈で意味が違う（文書・SVG・template・2 つ目）', async () => {
+  const src = [
+    '<title>Doc</title>',
+    '<svg><title>図の題</title><circle r="1"/></svg>',
+    '<template><title>T</title></template>',
+    '<title>二つ目</title>',
+    '<svg><foreignObject><p>本文</p></foreignObject></svg>',
+  ].join('\n');
+  const r = await html(src);
+  aligned(r, src);
+  const L = (n) => r.lines[n - 1];
+  assert.match(L(1).sub, /ページの題名を「Doc」に/);
+  assert.doesNotMatch(L(2).sub, /ページの題名を「|検索結果/);
+  assert.match(L(2).sub, /「図の題」/);
+  assert.match(L(2).sub, /ページの題名（ブラウザのタブに出る題名）ではありません/);
+  assert.doesNotMatch(L(3).sub, /ページの題名を「T」/);
+  assert.match(L(3).sub, /このままではページの題名になりません/);
+  assert.match(L(4).sub, /最初の title（L1）/);
+  assert.doesNotMatch(L(4).sub, /ページの題名を「二つ目」/);
+  // foreignObject の中は HTML として読む
+  assert.match(L(5).sub, /「本文」という段落を作ります/);
+  for (const n of [1, 2, 3, 4]) assert.equal(L(n).conf, 'confirmed');
+});
+
+test('v8: base があるときは、文字の一致と実際の宛先を分ける', async () => {
+  const src = [
+    '<base href="https://example.invalid/">',
+    '<a href="#target">Go</a>',
+    '<div id="target"></div>',
+    '<a href="page.html">P</a>',
+    '<a href="#none">N</a>',
+    '<nav><a href="#target">M</a></nav>',
+  ].join('\n');
+  const r = await html(src);
+  aligned(r, src);
+  const L = (n) => r.lines[n - 1];
+  assert.match(L(1).sub, /基準 URL を「https:\/\/example\.invalid\/」に指定/);
+  assert.doesNotMatch(L(2).sub, /IDがtargetの場所を移動先に指定します|（移動先は L3）/);
+  assert.match(L(2).sub, /同じ id の要素はこのファイルの L3 にあります/);
+  assert.match(L(2).sub, /<base>/);
+  assert.match(L(2).sub, /【不明】.*このファイルだけでは分かりません/);
+  assert.equal(L(2).conf, 'confirmed');
+  assert.ok(L(2).parts.some((p) => p.conf === 'unknown'));
+  assert.ok(L(2).jump.some((j) => j.line === 3 && /文字の上での一致/.test(j.label)));
+  assert.match(L(3).sub, /実際にここへ移動するとは限りません/);
+  assert.doesNotMatch(L(4).sub, /同じサイト内の「/);
+  assert.match(L(4).sub, /同じサイト内とは限りません/);
+  assert.match(L(5).sub, /同じ id の要素はこのファイル内にありません/);
+  assert.doesNotMatch(L(6).sub, /ページ内を移動するためのメニュー/);
+  const miss = r.overview.html.issues.find((x) => x.line === 5);
+  assert.ok(miss && miss.conf === 'unknown' && /判断できません/.test(miss.text));
+  assert.ok(r.warnings.some((w) => /<base>/.test(w)));
+  // base があるときは ZIP 内の同名ファイルを「リンク先」と断定しない
+  const z = await analyzeText({ path: 'index.html', text: src, projectFiles: new Map([['page.html', '<p>x</p>']]) });
+  assert.doesNotMatch(z.lines[3].sub, /ZIP 内にあります/);
+  assert.ok(!(z.lines[3].jump || []).some((j) => j.file));
+  // base がなければ従来どおりページ内リンクとして確定
+  const plain = await html('<a href="#target">Go</a>\n<div id="target"></div>');
+  assert.match(plain.lines[0].sub, /IDがtargetの場所を移動先に指定します。（移動先は L2）/);
+  assert.ok(!plain.lines[0].parts.some((p) => p.conf === 'unknown'));
+});
+
+test('v8: フォームの送信方法は本文・URL の違いを述べ、秘匿を保証しない', async () => {
+  const p = await html('<form method="post" action="/send?x=1"><input name="a"><button>送信</button></form>');
+  const s = p.lines[0].sub;
+  assert.doesNotMatch(s, /内容を URL に出さない方式/);
+  assert.match(s, /リクエストの本文/);
+  assert.match(s, /暗号化や秘密の保証ではありません/);
+  assert.match(s, /action の URL 自体に書かれた部分は URL に残ります/);
+  assert.match(s, /入力チェックの結果や JavaScript の処理にも左右されます/);
+  const g = await html('<form><input name="a"></form>');
+  assert.match(g.lines[0].sub, /既定の GET/);
+  assert.match(g.lines[0].sub, /URL の後ろに付けて/);
+  assert.match(g.lines[0].sub, /送信ボタンは見当たりません/);
+  const bad = await html('<form method="put"></form>');
+  assert.match(bad.lines[0].sub, /有効な値ではないため、既定の GET/);
+});
+
+test('v8: 効果のない属性・重複 ID・無効な type を断定しない', async () => {
+  const a = await html('<a disabled href="x.html">L</a>\n<div required>d</div>');
+  assert.match(a.lines[0].sub, /disabled 属性は <a> では HTML 標準の効果を持ちません/);
+  assert.doesNotMatch(a.lines[0].sub, /操作できない状態/);
+  assert.match(a.lines[1].sub, /required 属性は <div> では HTML 標準の効果を持ちません/);
+  assert.doesNotMatch(a.lines[1].sub, /入力必須の指定/);
+  // 重複 ID: ラベルは最初の要素にだけ結び付く
+  const d = await html('<input id="d">\n<input id="d">\n<label for="d">D</label>');
+  assert.match(d.lines[2].sub, /（L1）に結び付けます/);
+  assert.match(d.lines[0].sub, /L3 のラベル/);
+  assert.doesNotMatch(d.lines[1].sub, /L3 のラベル/);
+  assert.match(d.lines[1].sub, /最初の L1 の方/);
+  assert.ok(d.overview.html.issues.some((x) => /重複/.test(x.text) && /L1/.test(x.text)));
+  // button の無効な type は、仕様どおり送信ボタンとして扱う
+  const t = await html('<form><button type="foo">X</button></form>');
+  assert.match(t.lines[0].sub, /有効な値ではない/);
+  assert.match(t.lines[0].sub, /送信を試みます/);
+  assert.match(t.lines[0].sub, /送信ボタンは L1/);
+});
+<<<END FILE>>>
+<<<END PROJECT>>>

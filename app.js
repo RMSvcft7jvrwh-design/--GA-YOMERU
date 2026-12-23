@@ -7,7 +7,7 @@ import { explainIdentifier, searchWords } from './core/identifiers.js';
 
 const $ = (id) => document.getElementById(id);
 const CONF_LABEL = { confirmed: '確', guess: '推', unknown: '不' };
-const CONF_LONG = { confirmed: '確定（構文または解決済みの定義・辞書に根拠あり）', guess: '推測（不完全な文脈に基づく候補）', unknown: '不明（情報不足・未対応）' };
+const CONF_LONG = { confirmed: '確定（構文・仕様、または解決済みの定義・参照・辞書に根拠あり）', guess: '推測（名前や不完全な文脈に基づく候補）', unknown: '不明（情報不足・未対応）' };
 const KIND_LABEL = { class: 'クラス', interface: 'インターフェース', enum: '列挙型', function: '関数', method: 'メソッド', constructor: 'コンストラクタ', block: 'まとまり' };
 
 const state = { worker: null, seq: 0, pending: new Map(), result: null, project: null, hitRow: null };
@@ -112,6 +112,10 @@ async function openProjectFile(path, line) {
     if (line) jumpTo(line);
   });
 }
+// 同じファイル内の行、または（ZIP 読込時の）別ファイルの行へ移動する。
+function goTo(x) {
+  if (x.file && state.project) openProjectFile(x.file, x.line); else if (x.line) jumpTo(x.line);
+}
 
 function renderResult(r) {
   state.result = r;
@@ -157,6 +161,18 @@ function showLineDetail(n) {
   p.appendChild(document.createTextNode(l.sub || '（説明なし）'));
   body.appendChild(p);
   if (l.conf) body.appendChild(el('p', 'muted small', `確度: ${CONF_LONG[l.conf]}`));
+  if (l.parts && l.parts.length) {
+    body.appendChild(el('h3', null, '確定・推測の内訳'));
+    const ul = el('ul');
+    for (const x of l.parts) { const li = el('li'); li.appendChild(badge(x.conf)); li.appendChild(document.createTextNode(x.text)); ul.appendChild(li); }
+    body.appendChild(ul);
+  }
+  if (l.jump && l.jump.length) {
+    body.appendChild(el('h3', null, '関連する場所'));
+    const ul = el('ul');
+    for (const x of l.jump) { const li = el('li'); li.appendChild(linkButton(x.label, () => goTo(x))); ul.appendChild(li); }
+    body.appendChild(ul);
+  }
   if (l.ev && l.ev.length) {
     body.appendChild(el('h3', null, '根拠'));
     const ul = el('ul');
@@ -210,10 +226,50 @@ function showLineDetail(n) {
   }
 }
 
+// HTML 用の概要: ページ構成の要約・参照関係の指摘・読み込むファイル・ID 一覧・構造ツリー。
+function showHtmlOverview(r, body) {
+  const h = r.overview.html, s = r.stats, c = h.counts || {};
+  body.appendChild(el('p', 'small muted', 'HTML を上から読んで組み立てた構造です。スクリプトを動かした結果や、CSS による見た目の変化は含みません（どちらも実行・読み込みをしていません）。'));
+  body.appendChild(el('h3', null, '集計'));
+  body.appendChild(el('p', null, `言語 ${r.langLabel}／全 ${s.total} 行／説明対象 ${s.meaningful} 行（確定 ${s.confirmed}・推測 ${s.guess}・不明 ${s.unknown}）／空行 ${s.blank}・コメント ${s.comment}`));
+  body.appendChild(el('p', null, `要素 ${c.elements || 0}・リンク ${c.links || 0}・画像 ${c.images || 0}・フォーム ${c.forms || 0}・見出し ${c.headings || 0}`));
+  const section = (title, items, render, empty, cap = 200) => {
+    body.appendChild(el('h3', null, `${title}（${items.length}）`));
+    if (!items.length) { body.appendChild(el('p', 'muted small', empty)); return; }
+    const ul = el('ul');
+    for (const it of items.slice(0, cap)) { const li = el('li'); render(li, it); ul.appendChild(li); }
+    body.appendChild(ul);
+    if (items.length > cap) body.appendChild(el('p', 'muted small', `件数が多いため、先頭 ${cap} 件までを表示しています。`));
+  };
+  section('ページの構成（上から順）', h.outline, (li, x) => {
+    if (x.depth) li.className = 'indent' + Math.min(x.depth, 3);
+    li.appendChild(badge(x.conf));
+    li.appendChild(linkButton(`${x.label}  L${x.line}`, () => jumpTo(x.line)));
+  }, 'ヘッダー・メニュー・セクションなど、構成の目印になる要素は見つかりませんでした。');
+  section('参照関係・構造の確認（指摘）', h.issues, (li, x) => {
+    li.appendChild(badge(x.conf));
+    li.appendChild(document.createTextNode(x.text + ' '));
+    li.appendChild(linkButton(`L${x.line}`, () => jumpTo(x.line)));
+  }, 'リンク先・ラベル・ID・閉じタグに問題は見つかりませんでした。');
+  section('読み込むファイル・埋め込み', h.resources, (li, x) => {
+    li.appendChild(el('span', 'tag', x.kind));
+    li.appendChild(linkButton(`L${x.line}`, () => jumpTo(x.line)));
+    li.appendChild(document.createTextNode(` ${x.ref}（${x.note}） `));
+    if (x.file && state.project) li.appendChild(linkButton('開く', () => openProjectFile(x.file, 1)));
+  }, '外部の CSS・JavaScript・埋め込みページの指定はありません。');
+  section('ID の一覧（リンクやラベルの結び付け先）', r.defs || [], (li, d) => {
+    li.appendChild(linkButton(`#${d.name}  L${d.line}${d.endLine > d.line ? '–' + d.endLine : ''}`, () => jumpTo(d.line)));
+  }, 'id 属性を持つ要素はありません。');
+  section('HTML 構造ツリー', h.tree, (li, x) => {
+    li.appendChild(linkButton(`${'　'.repeat(Math.min(x.depth, 12))}${x.label}  L${x.line}`, () => jumpTo(x.line)));
+  }, '要素がありません。', 800);
+}
+
 function showOverview() {
   const r = state.result;
   const body = openPanel('全体概要');
   if (!r) { body.appendChild(el('p', null, 'まだ解析結果がありません。')); return; }
+  if (r.overview && r.overview.html) { showHtmlOverview(r, body); return; }
   const o = r.overview, s = r.stats;
   body.appendChild(el('p', 'small muted', 'ここに示すのは静的に読み取れた構造だけです。業務上の目的や実行時の経路は分かりません。'));
   body.appendChild(el('h3', null, '集計'));

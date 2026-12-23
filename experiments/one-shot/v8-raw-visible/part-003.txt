@@ -1,0 +1,256 @@
+onst lab = (always) => {
+    if (!always && !(sameLine && directText(el))) return '';
+    const t = textOf(el);
+    if (!t) return '';
+    if (sameLine) el.folded = true;
+    return `「${clip(t, 30)}」という`;
+  };
+  const fileNote = (v) => {
+    const u = urlInfo(v);
+    if (u.kind !== 'relative') return '';
+    const r = resolveRel(A, u.path);
+    if (r) { jump.push({ label: `${r} を開く`, file: r, line: 1 }); return '（ZIP 内にあります）'; }
+    return r === null ? '（読み込んだ ZIP の中には見つかりません）' : '';
+  };
+  const urlP = (v) => {
+    const u = urlInfo(v);
+    switch (u.kind) {
+      case 'empty': return B ? `空の指定（L${B.line} の <base> の基準 URL そのもの）` : '空の指定（今のページ自身）';
+      case 'hash':
+        if (B) return `「#${clip(u.id, 24)}」（L${B.line} の <base> の基準 URL から解決されるため、このページ内とは限りません）`;
+        return u.id ? `このページ内の id「${clip(u.id, 24)}」の場所` : 'このページの先頭';
+      case 'external': return `外部サイト（${u.host}）`;
+      case 'mail': return `メール作成（宛先 ${u.to}）`;
+      case 'tel': return `電話発信（${u.to}）`;
+      case 'js': return 'JavaScript の実行（このアプリは実行しません）';
+      case 'data': return 'ページ内に埋め込まれたデータ';
+      case 'other': return `「${u.scheme}:」で始まる特殊な宛先`;
+      default:
+        if (B) return `相対指定「${clip(u.path, 40)}」（L${B.line} の <base> の基準 URL から解決されるため、同じサイト内とは限りません）`;
+        return `同じサイト内の「${clip(u.path, 40)}」${fileNote(v)}`;
+    }
+  };
+  const srcP = (v) => {
+    const u = urlInfo(v);
+    if (u.kind === 'external') return `外部サイト（${u.host}）にあるファイル`;
+    if (u.kind === 'data') return 'ページ内に埋め込まれたデータ';
+    if (u.kind === 'relative') return `「${clip(u.path, 40)}」${fileNote(v)}${B ? `（L${B.line} の <base> の基準 URL から解決されます）` : ''}`;
+    return v ? `「${clip(v, 40)}」` : '（指定なし）';
+  };
+  // 送信ボタン・リセットボタンを押したときの説明。無効な状態・フォームへの所属を確かめてから述べる。
+  const press = (kind) => {
+    pressDone = true;
+    const f = formOf(el, A), d = disabledBy(el);
+    let own = '';
+    if (has('form')) own = formRef(A, el, get('form')).text;
+    else if (!f) own = 'どのフォームにも属していません（form 要素の中になく、form 属性もありません）。';
+    if (f) jump.push({ label: `フォーム L${f.line}`, line: f.line });
+    let s = '';
+    if (d === el) { used.add('disabled'); s += 'disabled 属性で無効になっているため、このままでは押せません。'; }
+    else if (d) s += `L${d.line} の fieldset が disabled のため、この部品も無効で、このままでは押せません。`;
+    const later = '（JavaScript が後で有効にするかどうかは、このファイルだけでは分かりません）';
+    if (kind === 'submit') {
+      if (f && d) s += `${own}種類は L${f.line} のフォームの送信ボタンですが、無効なあいだは送信に使えません${later}。`;
+      else if (f) s += `${own}押すと L${f.line} のフォームの送信を試みます（入力チェックで止まる場合や、JavaScript が送信を取り消す場合は送信されません）。`;
+      else s += `${own}押してもフォーム送信は起きません。ほかに動作があるかどうかは JavaScript 次第で、このファイルだけでは分かりません。`;
+    } else if (f && d) s += `${own}種類は L${f.line} のフォームのリセットボタンですが、無効なあいだは使えません${later}。`;
+    else if (f) s += `${own}押すと L${f.line} のフォームの入力内容を最初の状態に戻します（JavaScript が取り消す場合を除きます）。`;
+    else s += `${own}戻す対象のフォームがないため、押しても入力内容は変わりません。`;
+    return s;
+  };
+
+  const key = el.foreign && tag !== 'svg' && tag !== 'math' ? '#foreign' : tag;
+  switch (key) {
+    case '#foreign': {
+      // SVG / MathML の中の要素。同じ名前の HTML 要素（title・a・script など）とは意味が違う。
+      let math = false;
+      for (let p = el.parent; p; p = p.parent) { if (p.tag === 'math') { math = true; break; } if (p.tag === 'svg') break; }
+      const t = textOf(el);
+      if (math) { conf = 'unknown'; main.push(`数式（MathML）の部品 <${clip(tag, 24)}> です（細かい意味は未収録です）。`); }
+      else if (tag === 'title' || tag === 'desc') {
+        if (sameLine) el.folded = true;
+        main.push(`図（SVG）やその部品に付ける${tag === 'title' ? '題名' : '説明文'}${t ? `「${clip(t, 40)}」` : ''}です。読み上げなどの補助に使われます。${tag === 'title' ? 'ページの題名（ブラウザのタブに出る題名）ではありません。' : ''}`);
+      } else if (tag === 'script') main.push('図（SVG）の中にスクリプトが書かれています（このアプリは実行しません）。');
+      else if (tag === 'style') main.push('図（SVG）の中に見た目の指定（CSS）が書かれています。');
+      else if (tag === 'a') { const h = at.get('href') || at.get('xlink:href') || ''; main.push(`図（SVG）の中のリンクです。${h ? `移動先の指定は${urlP(h)}です。` : ''}`); }
+      else if (SVG_PARTS[tag]) main.push(`図の部品（${SVG_PARTS[tag]}）を描きます。`);
+      else { conf = 'unknown'; main.push(`図の部品 <${clip(tag, 24)}> です（細かい意味は未収録です）。`); }
+      break;
+    }
+    case 'title': {
+      const t = textOf(el), tq = t ? `「${clip(t, 40)}」` : '';
+      if (sameLine) el.folded = true;
+      if (el.inTpl) main.push(`題名用の要素（title）${tq}ですが、ひな形（template）の中にあるため、このままではページの題名になりません。`);
+      else if (A.docTitle && A.docTitle !== el) main.push(`題名用の要素（title）${tq}ですが、ページの題名には最初の title（L${A.docTitle.line}）が使われるため、これは題名になりません。`);
+      else main.push(`ブラウザのタブなどに表示されるページの題名を${t ? `${tq}に` : ''}決めます（検索結果の見出しに使われることもあります）。`);
+      break;
+    }
+    case 'base': {
+      if (el.inTpl) main.push('基準 URL の指定（base）ですが、ひな形（template）の中にあるため、このままでは働きません。');
+      else if (has('href')) {
+        const v = get('href');
+        if (B && B.el !== el) main.push(`基準 URL の指定（base）ですが、先に L${B.line} の <base> があるため、この href は使われません。`);
+        else main.push(`このページに書かれた相対的な URL（リンク・画像・フォームの送信先など）を解決するときの基準 URL を「${clip(v, 50)}」に指定します。「#…」だけのリンクも、この基準 URL から解決されます（このアプリは基準 URL へアクセスしません）。`);
+      } else main.push('リンクなどの既定の設定（base）です。href がないため、基準 URL は変わりません。');
+      break;
+    }
+    case 'meta': {
+      if (has('charset')) { main.push(`このページの文字コードを${get('charset').toUpperCase()}に指定しています。日本語などを正しく表示するための設定です。`); break; }
+      const nm = get('name'), prop = get('property'), he = get('http-equiv').toLowerCase(), content = get('content');
+      const k2 = (nm || prop).toLowerCase(), cq = `「${clip(content, 50)}」`;
+      if (k2 === 'viewport') main.push(/width\s*=\s*device-width/i.test(content) ? 'スマートフォンなど画面幅の違う端末でも見やすいよう、表示幅を端末の画面幅に合わせる設定です。' : `表示領域（viewport）を${cq}に設定しています。`);
+      else if (k2 === 'description') main.push(`検索結果などに使われる、このページの説明文を${cq}に設定しています。`);
+      else if (k2 === 'keywords') main.push(`ページのキーワードを${cq}に設定しています（現在の検索エンジンではほとんど使われません）。`);
+      else if (k2 === 'robots') main.push(`検索エンジンへの指示を${cq}に設定しています。`);
+      else if (k2 === 'theme-color') main.push(`ブラウザの枠などに使うテーマ色を${cq}に設定しています。`);
+      else if (k2 === 'author') main.push(`ページの作者を${cq}と記しています。`);
+      else if (k2 === 'format-detection') main.push('電話番号などを自動でリンクにする機能の設定です。');
+      else if (/^(og|twitter|fb):/.test(k2)) main.push(`SNS などで共有されたときに表示する情報（${k2}）を${cq}に設定しています。`);
+      else if (he === 'content-type') main.push('文書の種類と文字コードを指定しています（古い書き方）。');
+      else if (he === 'refresh') main.push(`一定時間後に再読み込み、または別のページへ移動する指定（${clip(content, 30)}）です。`);
+      else if (he === 'content-security-policy') main.push('このページが読み込んでよい資源を制限する安全設定です。');
+      else if (he === 'x-ua-compatible') main.push('古い Internet Explorer 向けの表示モード指定です。');
+      else { conf = 'unknown'; main.push(k2 || he ? `ページの付加情報「${clip(k2 || he, 30)}」を${cq}に設定しています（この名前の意味は未収録です）。` : 'ページの付加情報を設定しています（内容を特定できません）。'); }
+      break;
+    }
+    case 'link': {
+      const rel = get('rel').toLowerCase().split(/\s+/), href = get('href');
+      if (rel.includes('stylesheet')) main.push(`見た目を決める CSS ファイル ${srcP(href)} を読み込む指定です（このアプリは読み込みません）。`);
+      else if (rel.includes('icon') || rel.includes('apple-touch-icon')) main.push(`ブラウザのタブやホーム画面に出るアイコンとして ${srcP(href)} を指定します。`);
+      else if (rel.includes('manifest')) main.push(`アプリとして追加するための設定ファイル ${srcP(href)} を指定します。`);
+      else if (rel.includes('preconnect') || rel.includes('dns-prefetch')) main.push(`${urlP(href)}への接続を先に準備しておく指定です（表示の高速化のため）。`);
+      else if (rel.includes('preload') || rel.includes('prefetch') || rel.includes('modulepreload')) main.push(`${srcP(href)} を先に読み込んでおく指定です（表示の高速化のため）。`);
+      else if (rel.includes('canonical')) main.push(`このページの正式な URL を ${srcP(href)} と示します（検索エンジン向け）。`);
+      else if (rel.includes('alternate')) main.push(`このページの別版（別言語やフィードなど）として ${srcP(href)} を示します。`);
+      else { conf = 'unknown'; main.push(`このページと ${srcP(href)} の関係（rel="${clip(rel.join(' '), 24)}"）を示します（この関係の意味は未収録です）。`); }
+      break;
+    }
+    case 'script': {
+      const ty = get('type').toLowerCase();
+      if (/json/.test(ty)) main.push(ty.includes('ld+json') ? '検索エンジン向けの構造化データ（JSON）を書いています。プログラムとしては実行されません。' : 'データ（JSON）を書いています。プログラムとしては実行されません。');
+      else if (has('src')) main.push(`JavaScript ファイル ${srcP(get('src'))} を読み込んで実行する指定です（このアプリは読み込みも実行もしません）。`);
+      else main.push('ここに JavaScript を直接書いています（このアプリは実行しません）。');
+      if (ty === 'module') main.push('モジュール形式（import が使える形式）として扱われます。');
+      break;
+    }
+    case 'nav': {
+      const links = findAll(el, (x) => x.tag === 'a' && x.attrs.has('href'), 200);
+      if (links.length && navInPage(el, A)) main.push('ページ内を移動するためのメニューを作ります。');
+      else if (links.length) main.push('ほかのページやページ内の場所へ移動するためのメニュー（ナビゲーション）を作ります。');
+      else main.push('メニュー（ナビゲーション）用の領域を作ります。');
+      break;
+    }
+    case 'a': {
+      let t = textOf(el);
+      if (!t) { const im = find(el, (x) => x.tag === 'img' && x.attrs.get('alt'), 50); if (im) t = `画像（${im.attrs.get('alt')}）`; }
+      const L = t ? `「${clip(t, 30)}」という` : '';
+      if (sameLine) el.folded = true;
+      if (!has('href')) { main.push(`${L}リンク用の部品を作ります（href がないため、これだけでは移動先がありません）。`); break; }
+      const v = get('href'), u = urlInfo(v);
+      if (u.kind === 'hash' && B) {
+        // <base> があると「#x」は基準 URL から解決される。文字の上での一致と、実際の宛先を分けて述べる。
+        const tg = u.id ? (A.byId.get(u.id) || [])[0] : null;
+        const lex = !u.id ? '' : tg ? `同じ id の要素はこのファイルの L${tg.line} にあります。` : '同じ id の要素はこのファイル内にありません。';
+        main.push(`${L}リンクを作ります。href は「#${clip(u.id, 30)}」です。${lex}ただし L${B.line} の <base> が基準 URL を「${clip(B.href, 40)}」に指定しているため、移動先は「基準 URL のページ${u.id ? `の #${clip(u.id, 24)}` : ''}」として解決されます。`);
+        sups.push({ conf: 'unknown', text: 'このページ自身の URL が基準 URL と同じでなければ、別のページへの移動になります。どちらになるかは、このファイルだけでは分かりません。' });
+        if (tg) jump.push({ label: `同じ id の要素（文字の上での一致）L${tg.line}`, line: tg.line });
+      } else if (u.kind === 'hash' && !u.id) main.push(`${L}リンクを作ります。移動先は「#」だけで、ページの先頭へ移動するか、JavaScript で動作を付けるための仮の指定です。`);
+      else if (u.kind === 'hash') {
+        const tg = (A.byId.get(u.id) || [])[0];
+        main.push(`${L}リンクを作り、IDが${clip(u.id, 30)}の場所を移動先に指定します。`);
+        if (tg) { main.push(`（移動先は L${tg.line}）`); jump.push({ label: `移動先 id="${clip(u.id, 24)}" L${tg.line}`, line: tg.line }); }
+        else if (A.anchors.has(u.id)) main.push('（移動先は name 属性で付けた古い形式の目印です）');
+        else if (u.id.toLowerCase() === 'top') main.push('（id="top" の要素はありませんが、この指定はページの先頭への移動として働きます）');
+        else main.push(`ただし、id="${clip(u.id, 30)}" の要素はこのファイル内に見つかりません。`);
+      } else main.push(`${L}リンクを作り、${urlP(v)}を移動先に指定します。`);
+      break;
+    }
+    case 'img': {
+      main.push(`画像 ${srcP(get('src'))} を表示します。`);
+      if (!has('alt')) main.push('代わりの説明（alt）がありません。');
+      else { const alt = get('alt'); main.push(alt ? `画像が出ないときや読み上げ用の代わりの説明は「${clip(alt, 40)}」です。` : '代わりの説明（alt）は空で、飾り用の画像として扱われます。'); }
+      break;
+    }
+    case 'form': {
+      main.push('入力内容をまとめて送信するためのフォームを作ります。');
+      const me = get('method').toLowerCase(), act = has('action') ? get('action') : '';
+      main.push(act ? `送信先（action）は${urlP(act)}です。` : '送信先（action）の指定がない（または空の）ため、送信するとこのページ自身の URL に送られます。');
+      if (me === 'post') main.push('送信方法は POST です。入力内容は URL の後ろに付けるのではなく、リクエストの本文に入れて送信先へ送られます（URL に出ないだけで、暗号化や秘密の保証ではありません。action の URL 自体に書かれた部分は URL に残ります）。');
+      else if (me === 'dialog') main.push('送信方法は dialog です。サーバーへは送らず、このフォームを含むダイアログを閉じます。');
+      else main.push(`${me && me !== 'get' ? `method="${clip(me, 12)}" は有効な値ではないため、既定の GET として扱われます。` : me ? '送信方法は GET です。' : '送信方法（method）の指定がないため、既定の GET になります。'}入力内容は「?名前=値」の形で送信先 URL の後ろに付けて送られます。`);
+      const sb = A.submits.get(el) || [], live = sb.filter((x) => !disabledBy(x));
+      if (live.length) { main.push(`送信ボタンは L${live[0].line} にあります。`); jump.push({ label: `送信ボタン L${live[0].line}`, line: live[0].line }); }
+      else if (sb.length) { main.push(`送信ボタン（L${sb[0].line}）はありますが、disabled で無効になっています。`); jump.push({ label: `送信ボタン（無効）L${sb[0].line}`, line: sb[0].line }); }
+      else main.push('このフォームに属する送信ボタンは見当たりません。');
+      main.push(`実際に送信されるかどうかは、入力チェックの結果や JavaScript の処理にも左右されます${sb.some((x) => x.attrs.has('formaction') || x.attrs.has('formmethod')) ? '（送信先・送信方法は、送信ボタン側の formaction / formmethod の指定で変わることがあります）' : ''}。`);
+      break;
+    }
+    case 'input': {
+      const ty = (get('type') || 'text').toLowerCase();
+      if (INPUTS[ty]) main.push(`${INPUTS[ty]}を作ります。`);
+      else main.push(`type="${clip(ty, 16)}" は標準の種類にないため、1 行の文字入力欄として扱われます。`);
+      if (ty === 'submit' || ty === 'image') main.push(press('submit'));
+      else if (ty === 'reset') main.push(press('reset'));
+      break;
+    }
+    case 'button': {
+      const t = textOf(el), L = t ? `「${clip(t, 30)}」という` : '';
+      if (sameLine) el.folded = true;
+      const ty = get('type').toLowerCase();
+      const kind = ty === 'reset' ? 'reset' : ty === 'button' ? 'button' : 'submit';
+      if (kind === 'button') main.push(`${L}ボタンを作ります。押したときの動作は JavaScript で決まるため、このファイルだけでは断定できません。`);
+      else {
+        main.push(`${L}${kind === 'submit' && formOf(el, A) && !disabledBy(el) ? '送信ボタン' : 'ボタン'}を作ります。`);
+        if (ty && ty !== 'submit' && ty !== 'reset') main.push(`type="${clip(ty, 16)}" は有効な値ではないため、既定の送信ボタン（submit）として扱われます。`);
+        main.push(press(kind));
+      }
+      break;
+    }
+    case 'label': {
+      const t = textOf(el), L = t ? `「${clip(t, 30)}」という` : '';
+      if (sameLine && !find(el, () => true, 1)) el.folded = true;
+      const tg = el.labelTarget, bad = el.labelBad, why = el.labelWhy;
+      const noun = tg && ['input', 'select', 'textarea'].includes(tg.tag) ? '入力欄' : '部品';
+      const head = `${L}入力欄の見出し（ラベル）を作`;
+      if (has('for')) {
+        const f = get('for'), fq = `id「${clip(f, 24)}」`;
+        if (tg) main.push(`${head}り、${fq}の${noun}（L${tg.line}）に結び付けます。`);
+        else if (why === 'hidden') main.push(`${head}ります。ただし for が指す${fq}の要素（L${bad.line}）は type="hidden" の隠しデータで、ラベルを付けられる部品ではないため、どこにも結び付きません。`);
+        else if (why === 'kind') main.push(`${head}ります。ただし for が指す${fq}の要素（L${bad.line} の <${clip(bad.tag, 16)}>）は、入力欄やボタンなどラベルを付けられる部品ではないため、どこにも結び付きません。`);
+        else main.push(`${head}ります。結び付け先の${fq}の要素は、このファイル内に見つかりません。`);
+      } else if (tg) main.push(`${head}ります。中にある${noun}（L${tg.line}）の説明になります。`);
+      else if (why === 'hidden') main.push(`${head}ります。中にあるのは type="hidden" の隠しデータ（L${bad.line}）だけで、ラベルを付けられる部品ではないため、結び付く入力欄はありません。`);
+      else main.push(`${head}ります。結び付く入力欄は特定できません（for 属性も、中の入力欄もありません）。`);
+      if (tg) jump.push({ label: `${noun} L${tg.line}`, line: tg.line });
+      break;
+    }
+    case 'details': {
+      const sm = el.children.find((c) => c.tag === 'summary');
+      main.push(`クリックすると${/[?？]/.test(sm ? textOf(sm) : '') ? '回答' : '中身'}を開いたり閉じたりできる、折りたたみ式の領域を作ります。`);
+      break;
+    }
+    case 'summary':
+      main.push(`${lab(true)}折りたたみの見出しを作ります。ここをクリックすると、続きの内容が開いたり閉じたりします。`);
+      break;
+    case 'iframe': {
+      const v = get('src');
+      main.push(`別のページ（${v ? urlP(v) : '指定なし'}）を、このページの中に埋め込んで表示する枠を作ります（このアプリは埋め込み先を読み込みません）。`);
+      if (/map/i.test(v)) sups.push({ conf: 'guess', text: 'URL に map を含むため、地図の埋め込みと推測します。' });
+      else if (/youtube|youtu\.be|vimeo/i.test(v)) sups.push({ conf: 'guess', text: 'URL から、動画の埋め込みと推測します。' });
+      break;
+    }
+    case 'video': case 'audio':
+      main.push(`${tag === 'video' ? '動画' : '音声'}プレーヤーを作ります。${has('src') ? `再生するファイルは ${srcP(get('src'))} です。` : '再生するファイルは、中の source で指定します。'}`);
+      break;
+    case 'source': {
+      const p = el.parent ? el.parent.tag : '';
+      const ty = get('type');
+      if (p === 'picture') main.push(`出し分け用の画像候補${has('srcset') ? `「${clip(get('srcset'), 40)}」` : ''}を指定します。${ty ? `形式は ${clip(ty, 20)} です。` : ''}`);
+      else main.push(`${p === 'audio' ? '音声' : p === 'video' ? '動画' : 'メディア'}ファイルの候補 ${srcP(get('src'))} を指定します。${ty ? `形式は ${clip(ty, 20)} です。` : ''}再生できる最初の候補が使われます。`);
+      break;
+    }
+    default: {
+      const d = TAGS[tag];
+      const hm = /^h([1-6])$/.exec(tag);
+      // 見出しの階層は HTML で決まる。文字の大きさなどの見た目は CSS 次第なので述べない。
+      if (hm) main.push(`${lab(true)}見出し（h${hm[1]}。6 段階のうち${hm[1] === '1' ? 'いちばん上' : `上から ${hm[1]} 番目`}の階層。文字の大きさなどの見た目

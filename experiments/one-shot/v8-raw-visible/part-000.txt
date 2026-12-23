@@ -1,0 +1,281 @@
+<<<BEGIN PROJECT>>>
+<<<FILE README-v8.md>>>
+# v8 修正ノート（HTML 読解: 誤った断定の修正）
+
+**作成時点でビルド・テスト・ブラウザ表示・iPhone 実機の確認は一切実行していません**（この依頼では実行手段がありません）。追加テストの期待値は実装を机上で追って書いたものです。実行結果と食い違った場合は、実行結果が正です。
+
+## 1. 変更したファイル
+
+| ファイル | 種別 | 内容 |
+|---|---|---|
+| `src/core/html.js` | 変更 | 下記 2 章の修正。v6〜v7 の機能（構造解析・字幕・参照関係・構成要約・構造ツリー・CSS/JS の横断走査）は維持 |
+| `tests/html.test.mjs` | 全文再出力 | v7 で途中で切れていたファイルを全文で出し直し。v7 のテスト 15 件に、v8 の回帰テスト 8 件を追加（計 23 件。既存 39 件と合わせて 62 件の想定） |
+| `README-v8.md` | 新規 | このノート |
+
+`analyze.js`、`worker.js`、`app.js`、`package.json`、他言語の解析器、UI、依存は変更していません。Java などの解析エンジンの見直しは今回の対象外です。
+
+v7 のテストのうち、字幕の文言を直した次の 3 か所は期待値を更新しました。
+
+- 送信ボタンの字幕
+- ID の行に出るリンク参照の文
+- 構成要約の h1 の表記
+
+## 2. 修正内容（指摘ごと）
+
+| 指摘 | v7 の誤り | v8 の扱い |
+|---|---|---|
+| 無効な送信ボタン | `<button disabled>` を「押すとフォームを送信します」と断定 | 「disabled で無効のため押せない。種類は送信ボタンだが、無効なあいだは送信に使えない」と述べる。disabled の `fieldset` の中の部品も無効として扱う（最初の `legend` の中は除く） |
+| 有効な送信ボタン | 「押すと送信します」と断定 | 「送信を試みます（入力チェックで止まる場合や、JavaScript が送信を取り消す場合は送信されません）」 |
+| `form` 属性 | 参照先が `div` でも、存在しなくても「フォームに属します」 | 参照先が `form` 要素のときだけ所属とする。それ以外は「どのフォームにも属しません。押してもフォーム送信は起きません」と述べ、JavaScript が何かをするとは言わない。概要の指摘に追加し、フォームへのジャンプは付けない |
+| `label` の結び付け | `div` や `type="hidden"` の input にも「結び付けます」 | ラベルを付けられる部品（hidden 以外の input、button、select、textarea、meter、output、progress）だけに結び付ける。対象外なら理由（要素の種類／hidden）を字幕と指摘に出す。label が包む形でも同じ基準 |
+| 見出し | 「いちばん大きい見出し」「2 番目の大きさ」 | 「6 段階のうち上から n 番目の階層。見た目は CSS で決まります」。構成要約は「h1 見出し「…」」 |
+| SVG の `<title>` | 「ブラウザのタブや検索結果の題名」 | 「図やその部品の題名。ページの題名ではありません」。SVG/MathML の中の要素は HTML の同名要素として説明しない。`foreignObject` の中は HTML として扱う |
+| `template` の中 | `title` をページの題名と説明。id をページ上の id として照合 | 「このままではページの題名になりません」。template の中の id はページ上の id の索引に入れない。参照がそこを指していれば、その旨を指摘に出す |
+| 2 つ目以降の `<title>` | ページの題名と説明 | 「最初の title が使われる」 |
+| `<base href>` | `#target` を「ページ内の移動」と断定。相対リンクを「同じサイト内」と断定 | 下記のとおり、文字の一致と実際の宛先を分けて述べる |
+| POST | 「内容を URL に出さない方式」 | 「リクエストの本文に入れて送る。暗号化や秘密の保証ではない。action の URL 自体に書いた部分は URL に残る」 |
+| GET・method | 無効な値も GET と同じ文で説明 | GET は既定値であることを述べる。無効な `method` 値は「既定の GET として扱われる」と述べる |
+
+`<base href>` がある場合の扱いは次のとおりです。
+
+- 同じ id がこのファイル内にあるかどうか（文字の上での一致）は「確」として述べます。
+- 実際にページ内の移動になるかどうかは「【不明】」として分けます。このページ自身の URL が基準 URL と同じかどうかで決まるためです。
+- 相対リンクは「基準 URL から解決されるため、同じサイト内とは限りません」と述べます。
+- 移動先の id が見つからない場合の指摘は「不」にします（リンク切れかどうか判断できないため）。
+- メニューを「ページ内メニュー」と呼びません。
+- 基準 URL へのアクセスは一切しません。
+
+属性と確度については、次も直しました。
+
+- **効果のない属性**: `disabled` `required` `readonly` `checked` `selected` `multiple` `placeholder` `open` `form` `method` `action` `novalidate` を対象外の要素に書いた場合（例: `<a disabled>`）、「この要素では HTML 標準の効果を持ちません」と述べます。
+- **重複 ID**: リンクやラベルの対象は最初の 1 つであることを、重複した側の行にも明記します。ラベルの字幕は最初の要素の行にだけ出ます。
+- **`button` の type**: 無効な値は、仕様どおり送信ボタンとして扱います。
+- **`name`**: 「送信時の項目名」と述べるのは input・select・textarea・button だけです。
+- **`required` / `disabled` / `hidden`**: それぞれ「入力チェックが働かない場合がある」「値は送信に含まれない」「CSS で上書きされない限り」という条件を添えました。
+
+## 3. 追加した回帰テスト（未実行）
+
+1. 無効な送信ボタン・有効な送信ボタン・disabled の fieldset
+2. `form` 属性（div を指す／存在しない／正しい form を指す）と、指摘・ジャンプ
+3. `label`（div を指す／hidden を指す／hidden を包む／正しい入力欄／button を包む）
+4. 見出しの文言（大きさを述べない）
+5. `title` の文脈（文書／SVG／template／2 つ目）と `foreignObject`
+6. `<base href>`（`#` リンク・相対リンク・存在しない id・ZIP 照合・base なしの対照）
+7. フォームの method（POST／既定の GET／無効な値）
+8. 効果のない属性・重複 ID とラベル・無効な button type
+
+## 4. 既知の限界
+
+v7 の README 7 章の限界はそのまま残ります。今回の修正に関係するものは次のとおりです。
+
+- **`<base>` と ZIP 照合**: `<base href>` があると、ZIP 内のファイルとの照合と CSS/JS の横断走査を行いません。`href="./"` のような実質無害な基準 URL でも同じです。
+- **`<base target>`**: リンクの開き先の既定値には反映していません。
+- **`formaction` / `formmethod`**: 送信ボタン側のこれらの属性は「未収録の属性（不明）」として名前を示します。フォーム側には「送信ボタン側の指定で変わることがある」と添えるだけです。
+- **フォームの暗黙の送信**: Enter キーによる送信、`requestSubmit()` などは扱いません。
+- **入れ子の label**: label の入れ子、フォームに関連付くカスタム要素へのラベル付けは判定しません。
+- **SVG の HTML 統合点**: `foreignObject` だけ対応です。SVG の `title` / `desc` の中に HTML 要素を書いた場合や、MathML の統合点は扱いません。SVG 内の `script` / `style` の中身は、v7 と同じく生テキストとして読み飛ばします。
+- **template の中**: 参照（label・`form` 属性など）は、template 内の同じ id を先に探します。同じ template かどうかは確認しません。ID 一覧には template 内の id を載せません。
+- **効果のない属性の判定**: 上に挙げた属性だけが対象です。`type` や `value` の値の妥当性などは検査しません。
+- **確度の件数**: 評価者の報告にある公開 LP の「確 151」は、主文が仕様から言える行の数です。正確さの測定値ではありません。今回の修正で一部の文は条件付きの表現になりましたが、行の確度は「主文の確度」のままです。件数が変わるかどうかは実行して確認してください。
+- **未検証**: 実描画、オフライン、iPhone 実機は未検証です。
+<<<END FILE>>>
+<<<FILE src/core/html.js>>>
+// HTML 構造解析。入力を文字列として 1 回走査し、行番号つきの木を作って日本語字幕にする。
+// 入力は実行も描画もしない。URL は文字列として分類するだけで、どこにも問い合わせない。
+import { splitIdentifier } from './identifiers.js';
+
+const clip = (s, max = 40) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max - 1) + '…' : t; };
+const RANK = { confirmed: 0, guess: 1, unknown: 2 };
+const worst = (list) => list.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'confirmed');
+const push = (map, k, v) => { if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
+const MAX_DEPTH = 400;
+
+const VOID = new Set('area base br col embed hr img input link meta source track wbr param'.split(' '));
+const RAWTEXT = new Set(['script', 'style', 'textarea', 'title']);
+const OPTIONAL_END = new Set('html head body li p dt dd option optgroup tr td th thead tbody tfoot colgroup caption rp rt'.split(' '));
+const P_CLOSERS = new Set('address article aside blockquote details div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr main nav ol p pre section table ul'.split(' '));
+const LABELABLE = new Set(['input', 'select', 'textarea', 'button', 'meter', 'output', 'progress']);
+const DISABLEABLE = new Set(['button', 'input', 'select', 'textarea']);
+const IDREFS = ['for', 'form', 'list', 'aria-controls', 'aria-labelledby', 'aria-describedby', 'aria-owns', 'popovertarget', 'headers'];
+// 属性が HTML 標準で効果を持つ要素。ここにない要素に書かれていれば「効果なし」と述べる。
+const FORM_CTRL = ['button', 'input', 'select', 'textarea', 'fieldset', 'output', 'object'];
+const APPLIES = {
+  disabled: ['button', 'input', 'select', 'textarea', 'optgroup', 'option', 'fieldset', 'link'],
+  required: ['input', 'select', 'textarea'], readonly: ['input', 'textarea'], checked: ['input'], selected: ['option'],
+  multiple: ['input', 'select'], placeholder: ['input', 'textarea'], open: ['details', 'dialog'],
+  form: FORM_CTRL, method: ['form'], action: ['form'], novalidate: ['form'],
+};
+
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®', hellip: '…', mdash: '—', ndash: '–', yen: '¥', laquo: '«', raquo: '»', times: '×' };
+const decode = (s) => (s.indexOf('&') < 0 ? s : s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (m, g) => {
+  if (g[0] === '#') {
+    const n = g[1] === 'x' || g[1] === 'X' ? parseInt(g.slice(2), 16) : parseInt(g.slice(1), 10);
+    return n > 0 && n < 0x110000 && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : m;
+  }
+  const k = g.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(ENT, k) ? ENT[k] : m;
+}));
+
+// ---- 要素辞書: タグ|名詞|文（{t} は「…という」の差し込み位置。文が空のものは個別処理）----
+const TAG_RAW = `
+html|ページ全体|ここからページ全体が始まります。
+head|ページの設定情報|画面には表示されない、ページの設定情報（題名・文字コード・読み込むファイルなど）をまとめます。
+body|ページ本体|ここから、画面に表示されるページ本体が始まります。
+title|ページの題名|
+meta|ページの付加情報|
+link|外部ファイルとの関連付け|
+script|スクリプト|
+style|CSS|ここに見た目の指定（CSS）を直接書きます。
+base|基準 URL|
+noscript|スクリプト無効時の内容|JavaScript が使えない環境でだけ表示する内容を書きます。
+header|ヘッダー|ページやまとまりの先頭部分（ヘッダー）を作ります。ロゴやメニューを置くことが多い場所です。
+footer|フッター|ページやまとまりの末尾部分（フッター）を作ります。
+main|メインコンテンツ|このページの中心となる内容（メインコンテンツ）の領域を作ります。
+nav|メニュー|
+section|セクション|ひとまとまりの話題を表すセクション（章・節）を作ります。
+article|記事|それだけで内容が完結するまとまり（記事）を作ります。
+aside|補足欄|本筋から少し離れた補足情報（サイドバーなど）の領域を作ります。
+address|連絡先|連絡先情報を表す領域を作ります。
+hgroup|見出しのまとまり|見出しと副題をひとまとめにします。
+search|検索領域|検索や絞り込みのための領域を作ります。
+h1|見出し|
+h2|見出し|
+h3|見出し|
+h4|見出し|
+h5|見出し|
+h6|見出し|
+div|グループ|特別な意味を持たない、まとめ用のグループ（div）を作ります。
+span|文中の範囲|{t}文の一部を囲む範囲（span）を作ります。それ自体に意味はなく、装飾や目印のために使います。
+p|段落|{t}段落を作ります。
+a|リンク|
+img|画像|
+ul|箇条書きリスト|箇条書き（順番なし）のリストを作ります。
+ol|番号付きリスト|番号付き（順番あり）のリストを作ります。
+li|リストの項目|{t}リストの項目を作ります。
+dl|用語と説明のリスト|用語とその説明を並べるリストを作ります。
+dt|用語|{t}説明される側の用語（項目名）を作ります。
+dd|用語の説明|{t}直前の用語に対する説明を作ります。
+menu|操作のリスト|操作項目を並べるリストを作ります。
+table|表|表を作ります。
+caption|表の題名|{t}表の題名を作ります。
+thead|表の見出し部分|表の見出し行をまとめる部分を作ります。
+tbody|表の本体部分|表のデータ行をまとめる部分を作ります。
+tfoot|表の末尾部分|表の合計などを置く末尾部分を作ります。
+tr|表の行|表の横 1 行を作ります。
+th|見出しセル|{t}表の見出しセルを作ります。
+td|セル|{t}表のセル（ます目）を作ります。
+colgroup|列のグループ|表の列をまとめて扱うための指定です。
+col|列の指定|表の列に対する指定です。
+form|フォーム|
+input|入力欄|
+button|ボタン|
+label|ラベル|
+select|選択メニュー|選択肢の中から選ぶ入力欄（プルダウン）を作ります。
+option|選択肢|{t}選択肢を作ります。
+optgroup|選択肢のグループ|選択肢をグループ分けします。
+textarea|複数行の入力欄|複数行の文章を入力できる欄を作ります。
+fieldset|入力項目のグループ|関連する入力項目をひとまとめにする枠を作ります。
+legend|グループの題名|{t}入力項目グループの題名を作ります。
+datalist|入力候補の一覧|入力欄に出す入力候補の一覧を用意します。
+output|結果の表示欄|計算や操作の結果を表示する欄を作ります。
+progress|進み具合のバー|作業の進み具合を示すバーを作ります。
+meter|量のメーター|決まった範囲の中の量を示すメーターを作ります。
+details|折りたたみ|
+summary|折りたたみの見出し|
+dialog|ダイアログ|画面の上に重ねて表示するダイアログ（対話用の小窓）を作ります。open 属性がなければ最初は表示されず、開くには JavaScript などの操作が必要です。
+figure|図表|画像や図表などを、その説明文とひとまとめにする領域（figure）を作ります。
+figcaption|図表の説明文|{t}図表の説明文（キャプション）を作ります。
+picture|画像の出し分け|画面幅などの条件に応じて画像を出し分けるための入れ物（picture）を作ります。中の source を上から順に調べ、合うものがなければ img の画像を使います。
+source|メディアの候補|
+template|ひな形|画面には表示されないひな形（template）を作ります。JavaScript が複製して使うための部品置き場です。
+slot|差し込み口|部品の中に外から内容を差し込むための場所を作ります。
+canvas|描画領域|JavaScript で図や絵を描くための描画領域（canvas）を作ります。何が描かれるかはスクリプト次第で、このファイルからは分かりません。
+svg|SVG 画像|線や図形で描く画像（SVG）をここに直接書きます。
+math|数式|数式（MathML）をここに直接書きます。
+video|動画プレーヤー|
+audio|音声プレーヤー|
+track|字幕トラック|動画・音声に付ける字幕などのテキストを指定します。
+iframe|埋め込み枠|
+embed|埋め込みコンテンツ|外部のコンテンツを埋め込む枠を作ります。
+object|埋め込みオブジェクト|外部のコンテンツを埋め込む枠を作ります。
+param|埋め込みの設定|埋め込みオブジェクトへの設定値です。
+map|画像内リンクの定義|画像の上にリンク領域を定義します。
+area|画像内のリンク領域|画像の一部をリンクにする領域を定義します。
+strong|強い強調|{t}重要な部分として強く強調します。
+em|強調|{t}強調します。
+b|太字|{t}注意を引くために太字にします。
+i|斜体|{t}用語や声の調子を区別するために斜体にします。
+u|下線|{t}下線を付けます。
+s|取り消し線|{t}もう正しくない内容として取り消し線を付けます。
+small|注釈|{t}細目・注釈として小さめの扱いにします。
+mark|ハイライト|{t}目立つようにハイライトします。
+br|改行|ここで改行します。
+hr|区切り線|話題の区切りを表す線を入れます。
+wbr|改行可能位置|長い語の途中で改行してよい位置を示します。
+blockquote|引用文|ほかからの引用文のまとまりを作ります。
+q|短い引用|{t}短い引用として表します。
+cite|作品名|{t}作品や出典の題名を表します。
+code|コード|{t}プログラムのコードとして表示します。
+pre|整形済みテキスト|空白や改行を書いたとおりに表示する領域を作ります。
+kbd|キー入力|{t}キーボードからの入力を表します。
+samp|出力例|{t}プログラムの出力例を表します。
+var|変数|{t}変数名を表します。
+sub|下付き文字|{t}下付き文字にします。
+sup|上付き文字|{t}上付き文字にします。
+abbr|略語|{t}略語を表します。
+time|日時|{t}日付や時刻を表します。
+del|削除された部分|{t}削除された内容を表します。
+ins|追加された部分|{t}追加された内容を表します。
+dfn|定義する用語|{t}ここで定義する用語を表します。
+ruby|ふりがな付きの文字|ふりがな（ルビ）付きの文字を作ります。
+rt|ふりがな|{t}ふりがなを指定します。
+rp|ふりがな用の括弧|ふりがな非対応の環境向けの括弧です。
+bdi|文字方向の分離|文字の向きを周囲から切り離します。
+bdo|文字方向の指定|文字の向きを指定します。
+data|機械向けの値つき文字|{t}機械が読める値を添えた文字を表します。
+`;
+const TAGS = {};
+for (const line of TAG_RAW.split('\n')) { const p = line.split('|'); if (p.length >= 3) TAGS[p[0]] = [p[1], p.slice(2).join('|')]; }
+
+const SVG_PARTS = { path: '自由な線や形', circle: '円', rect: '四角形', line: '直線', polyline: '折れ線', polygon: '多角形', ellipse: '楕円', g: '図形のグループ', defs: '再利用する部品の定義', use: '定義済み部品の再利用', text: '文字', tspan: '文字の一部', symbol: '再利用する図形', lineargradient: '直線状のグラデーション', radialgradient: '円状のグラデーション', stop: 'グラデーションの色の位置', clippath: '切り抜き範囲', mask: 'マスク', image: '画像', foreignobject: 'HTML の埋め込み', title: '図の題名', desc: '図の説明文', style: 'CSS', script: 'スクリプト', a: 'リンク' };
+
+const INPUTS = { text: '1 行の文字入力欄', email: 'メールアドレスの入力欄', tel: '電話番号の入力欄', password: 'パスワードの入力欄（入力した文字は伏せて表示されます）', number: '数値の入力欄', date: '日付の入力欄', time: '時刻の入力欄', 'datetime-local': '日付と時刻の入力欄', month: '年月の入力欄', week: '週の入力欄', checkbox: 'チェックボックス（オン・オフを選ぶ部品）', radio: 'ラジオボタン（同じ name の中から 1 つだけ選ぶ部品）', submit: '送信ボタン', reset: '入力内容を最初の状態に戻すボタン', button: 'ボタン（押したときの動作は JavaScript で決まります）', hidden: '画面には表示されない隠しデータ', file: 'ファイルを選ぶ入力欄', search: '検索語の入力欄', url: 'URL の入力欄', range: 'つまみを動かして数値を選ぶスライダー', color: '色を選ぶ入力欄', image: '画像を使った送信ボタン' };
+const LANGS = { ja: '日本語', en: '英語', zh: '中国語', ko: '韓国語', fr: 'フランス語', de: 'ドイツ語', es: 'スペイン語', it: 'イタリア語', pt: 'ポルトガル語' };
+const ROLES = { button: 'ボタン', navigation: 'ナビゲーション', banner: 'ページ共通のヘッダー', main: 'メインコンテンツ', contentinfo: 'ページ共通のフッター', dialog: 'ダイアログ', tablist: 'タブの並び', tab: 'タブ', tabpanel: 'タブの中身', alert: '重要なお知らせ', img: '画像', presentation: '意味を持たない飾り', none: '意味を持たない飾り', search: '検索', list: 'リスト', listitem: 'リストの項目', menu: 'メニュー', menuitem: 'メニュー項目', region: '領域', complementary: '補足', form: 'フォーム', link: 'リンク', heading: '見出し', status: '状態表示', group: 'グループ', switch: 'オン・オフのスイッチ', checkbox: 'チェックボックス', radio: 'ラジオボタン' };
+const EVENTS = { click: 'クリック', submit: '送信', change: '変更', input: '入力', load: '読み込み完了', keydown: 'キーを押した', keyup: 'キーを離した', mouseover: 'マウスが乗った', mouseout: 'マウスが離れた', mouseenter: 'マウスが乗った', mouseleave: 'マウスが離れた', focus: 'フォーカスが当たった', blur: 'フォーカスが外れた', scroll: 'スクロール', touchstart: 'タッチ開始', resize: '画面サイズ変更', error: 'エラー' };
+
+// クラス名・ID の単語 → 役割の推測（常に「推測」扱い）
+const ROLE_WORDS = { hero: 'メインビジュアル', kv: 'メインビジュアル', mainvisual: 'メインビジュアル', mv: 'メインビジュアル', nav: 'メニュー', navigation: 'メニュー', menu: 'メニュー', gnav: 'メニュー', header: 'ヘッダー', footer: 'フッター', logo: 'ロゴ', btn: 'ボタン', button: 'ボタン', cta: '行動を促すボタン', card: 'カード', product: '商品', products: '商品一覧', item: '項目', items: '項目一覧', list: '一覧', faq: 'よくある質問', qa: '質問と回答', question: '質問', answer: '回答', access: 'アクセス', map: '地図', contact: 'お問い合わせ', form: 'フォーム', reserve: '予約', reservation: '予約', booking: '予約', price: '料金', pricing: '料金', plan: 'プラン', flow: '流れ', how: '利用方法・流れ', step: '手順', steps: '手順', about: '紹介', concept: 'コンセプト', news: 'お知らせ', info: '案内', gallery: '写真集', slider: 'スライド表示', carousel: 'スライド表示', modal: '重ねて出す画面', wrapper: '外枠', wrap: '外枠', container: '幅を整える入れ物', inner: '内側の入れ物', content: '内容', contents: '内容', main: 'メイン', sidebar: 'サイドバー', side: 'サイド', title: '見出し', heading: '見出し', ttl: '見出し', lead: '導入文', text: '文章', txt: '文章', desc: '説明', description: '説明', img: '画像', image: '画像', photo: '写真', icon: 'アイコン', thumb: '小さな画像', thumbnail: '小さな画像', link: 'リンク', sns: 'SNS', social: 'SNS', copyright: '著作権表示', section: 'セクション', sec: 'セクション', voice: 'お客様の声', review: 'レビュー', reviews: 'レビュー', feature: '特長', features: '特長', service: 'サービス', staff: 'スタッフ', company: '会社情報', shop: '店舗', store: '店舗', cart: 'カート', search: '検索', login: 'ログイン', signup: '会員登録', tab: 'タブ', tabs: 'タブ', accordion: '開閉式の領域', breadcrumb: 'パンくずリスト', pagination: 'ページ送り', banner: 'バナー', campaign: 'キャンペーン', recruit: '採用', blog: 'ブログ', article: '記事', post: '記事', profile: 'プロフィール', message: 'メッセージ', schedule: '予定', calendar: 'カレンダー', table: '表', grid: '格子状の並び', row: '横並びの行', col: '列', column: '列', box: '箱', block: 'ブロック', area: '領域', group: 'グループ', hamburger: '開閉ボタン', toggle: '切り替え', drawer: '引き出しメニュー', mobile: 'スマホ用', sp: 'スマホ用', pc: 'PC用', desktop: 'PC用', tablet: 'タブレット用', experience: '体験', intro: '導入', submit: '送信', email: 'メール', mail: 'メール', tel: '電話', phone: '電話', address: '住所' };
+const WRAP_ONLY = /^(外枠|幅を整える入れ物|内側の入れ物)+$/;
+const NO_GUESS = new Set(['html', 'head', 'meta', 'link', 'script', 'style', 'title', 'br', 'hr', 'base']);
+const CAPTIONED = { details: 'summary', figure: 'figcaption', fieldset: 'legend', table: 'caption' };
+const HEADED = new Set(['section', 'article', 'aside', 'form', 'dialog']);
+const GUESSABLE = new Set(['div', 'section', 'article', 'aside', 'ul', 'ol', 'li', 'form', 'figure', 'span', 'p', 'table', 'dl', 'dialog']);
+
+// ---- 字句解析（タグ 1 個を読む）----
+function readTag(text, i) {
+  const n = text.length;
+  let j = i + 1;
+  while (j < n && !/[\s/>]/.test(text[j])) j++;
+  const tag = text.slice(i + 1, j).toLowerCase();
+  const attrs = [];
+  let selfClose = false, broken = false;
+  for (;;) {
+    while (j < n && (text[j] === '/' || /\s/.test(text[j]))) { if (text[j] === '/' && text[j + 1] === '>') selfClose = true; j++; }
+    if (j >= n) { broken = true; break; }
+    if (text[j] === '>') { j++; break; }
+    if (text[j] === '<') { broken = true; break; }
+    const as = j;
+    while (j < n && !/[\s=><\/]/.test(text[j])) j++;
+    if (j === as) j++;
+    const name = text.slice(as, j).toLowerCase();
+    let k = j;
+    while (k < n && /\s/.test(text[k])) k++;
+    let value = '';
+    if (text[k] === '=') {
+      k++;
+      while (k < n && /\s/.test(text[k])) k++;
+      const q = text[k];
+      if (q === '"' || q === "'") {
+        const e = text.indexOf(q, k + 1);
+        if (e < 0) { let e2 = k + 1; while (e2 < n && text[e2] !== '\n' && text[e2] !== '>') e2++; value = text.s

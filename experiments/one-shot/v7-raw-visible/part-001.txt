@@ -1,0 +1,294 @@
+'メニュー', menuitem: 'メニュー項目', region: '領域', complementary: '補足', form: 'フォーム', link: 'リンク', heading: '見出し', status: '状態表示', group: 'グループ', switch: 'オン・オフのスイッチ', checkbox: 'チェックボックス', radio: 'ラジオボタン' };
+const EVENTS = { click: 'クリック', submit: '送信', change: '変更', input: '入力', load: '読み込み完了', keydown: 'キーを押した', keyup: 'キーを離した', mouseover: 'マウスが乗った', mouseout: 'マウスが離れた', mouseenter: 'マウスが乗った', mouseleave: 'マウスが離れた', focus: 'フォーカスが当たった', blur: 'フォーカスが外れた', scroll: 'スクロール', touchstart: 'タッチ開始', resize: '画面サイズ変更', error: 'エラー' };
+
+// クラス名・ID の単語 → 役割の推測（常に「推測」扱い）
+const ROLE_WORDS = { hero: 'メインビジュアル', kv: 'メインビジュアル', mainvisual: 'メインビジュアル', mv: 'メインビジュアル', nav: 'メニュー', navigation: 'メニュー', menu: 'メニュー', gnav: 'メニュー', header: 'ヘッダー', footer: 'フッター', logo: 'ロゴ', btn: 'ボタン', button: 'ボタン', cta: '行動を促すボタン', card: 'カード', product: '商品', products: '商品一覧', item: '項目', items: '項目一覧', list: '一覧', faq: 'よくある質問', qa: '質問と回答', question: '質問', answer: '回答', access: 'アクセス', map: '地図', contact: 'お問い合わせ', form: 'フォーム', reserve: '予約', reservation: '予約', booking: '予約', price: '料金', pricing: '料金', plan: 'プラン', flow: '流れ', how: '利用方法・流れ', step: '手順', steps: '手順', about: '紹介', concept: 'コンセプト', news: 'お知らせ', info: '案内', gallery: '写真集', slider: 'スライド表示', carousel: 'スライド表示', modal: '重ねて出す画面', wrapper: '外枠', wrap: '外枠', container: '幅を整える入れ物', inner: '内側の入れ物', content: '内容', contents: '内容', main: 'メイン', sidebar: 'サイドバー', side: 'サイド', title: '見出し', heading: '見出し', ttl: '見出し', lead: '導入文', text: '文章', txt: '文章', desc: '説明', description: '説明', img: '画像', image: '画像', photo: '写真', icon: 'アイコン', thumb: '小さな画像', thumbnail: '小さな画像', link: 'リンク', sns: 'SNS', social: 'SNS', copyright: '著作権表示', section: 'セクション', sec: 'セクション', voice: 'お客様の声', review: 'レビュー', reviews: 'レビュー', feature: '特長', features: '特長', service: 'サービス', staff: 'スタッフ', company: '会社情報', shop: '店舗', store: '店舗', cart: 'カート', search: '検索', login: 'ログイン', signup: '会員登録', tab: 'タブ', tabs: 'タブ', accordion: '開閉式の領域', breadcrumb: 'パンくずリスト', pagination: 'ページ送り', banner: 'バナー', campaign: 'キャンペーン', recruit: '採用', blog: 'ブログ', article: '記事', post: '記事', profile: 'プロフィール', message: 'メッセージ', schedule: '予定', calendar: 'カレンダー', table: '表', grid: '格子状の並び', row: '横並びの行', col: '列', column: '列', box: '箱', block: 'ブロック', area: '領域', group: 'グループ', hamburger: '開閉ボタン', toggle: '切り替え', drawer: '引き出しメニュー', mobile: 'スマホ用', sp: 'スマホ用', pc: 'PC用', desktop: 'PC用', tablet: 'タブレット用', experience: '体験', intro: '導入', submit: '送信', email: 'メール', mail: 'メール', tel: '電話', phone: '電話', address: '住所' };
+const WRAP_ONLY = /^(外枠|幅を整える入れ物|内側の入れ物)+$/;
+const NO_GUESS = new Set(['html', 'head', 'meta', 'link', 'script', 'style', 'title', 'br', 'hr', 'base']);
+const CAPTIONED = { details: 'summary', figure: 'figcaption', fieldset: 'legend', table: 'caption' };
+const HEADED = new Set(['section', 'article', 'aside', 'form', 'dialog']);
+const GUESSABLE = new Set(['div', 'section', 'article', 'aside', 'ul', 'ol', 'li', 'form', 'figure', 'span', 'p', 'table', 'dl', 'dialog']);
+
+// ---- 字句解析（タグ 1 個を読む）----
+function readTag(text, i) {
+  const n = text.length;
+  let j = i + 1;
+  while (j < n && !/[\s/>]/.test(text[j])) j++;
+  const tag = text.slice(i + 1, j).toLowerCase();
+  const attrs = [];
+  let selfClose = false, broken = false;
+  for (;;) {
+    while (j < n && (text[j] === '/' || /\s/.test(text[j]))) { if (text[j] === '/' && text[j + 1] === '>') selfClose = true; j++; }
+    if (j >= n) { broken = true; break; }
+    if (text[j] === '>') { j++; break; }
+    if (text[j] === '<') { broken = true; break; }
+    const as = j;
+    while (j < n && !/[\s=><\/]/.test(text[j])) j++;
+    if (j === as) j++;
+    const name = text.slice(as, j).toLowerCase();
+    let k = j;
+    while (k < n && /\s/.test(text[k])) k++;
+    let value = '';
+    if (text[k] === '=') {
+      k++;
+      while (k < n && /\s/.test(text[k])) k++;
+      const q = text[k];
+      if (q === '"' || q === "'") {
+        const e = text.indexOf(q, k + 1);
+        if (e < 0) { let e2 = k + 1; while (e2 < n && text[e2] !== '\n' && text[e2] !== '>') e2++; value = text.slice(k + 1, e2); j = e2; broken = true; }
+        else { value = text.slice(k + 1, e); j = e + 1; }
+      } else { let e = k; while (e < n && !/[\s>]/.test(text[e])) e++; value = text.slice(k, e); j = e; }
+    }
+    if (name && name[0] !== '=' && attrs.length < 200) attrs.push({ name, value, s: as });
+  }
+  return { tag, attrs, selfClose, broken, e: j };
+}
+
+// ---- 構造解析: 位置つきの木とイベント列を作る ----
+export function parseHtml(text) {
+  const starts = [0];
+  for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) starts.push(p + 1);
+  const lineOf = (off) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= off) lo = m; else hi = m - 1; } return lo + 1; };
+  const root = { tag: '#root', attrs: new Map(), attrList: [], children: [], parent: null, line: 0, depth: -1 };
+  const stack = [root], els = [], events = [], unclosed = [];
+  const n = text.length;
+  let foreign = 0, i = 0, rawEl = null;
+  const top = () => stack[stack.length - 1];
+  const pop = (how, line) => {
+    const el = stack.pop();
+    if (el.tag === 'svg' || el.tag === 'math') foreign = Math.max(0, foreign - 1);
+    el.closed = how;
+    if (how === 'unclosed') { el.closedAt = line || null; unclosed.push(el); }
+    return el;
+  };
+  const autoClose = (...tags) => {
+    if (top().tag === 'p' && top().parent && tags.includes(top().parent.tag)) pop('implied');
+    if (tags.includes(top().tag)) pop('implied');
+  };
+  const implied = (tag) => {
+    if (P_CLOSERS.has(tag) && top().tag === 'p') pop('implied');
+    if (tag === 'li') autoClose('li');
+    else if (tag === 'dt' || tag === 'dd') autoClose('dt', 'dd');
+    else if (tag === 'option') autoClose('option');
+    else if (tag === 'optgroup') { autoClose('option'); autoClose('optgroup'); }
+    else if (tag === 'td' || tag === 'th') autoClose('td', 'th');
+    else if (tag === 'tr') { autoClose('td', 'th'); autoClose('tr'); }
+    else if (tag === 'tbody' || tag === 'thead' || tag === 'tfoot') { autoClose('td', 'th'); autoClose('tr'); autoClose('tbody', 'thead', 'tfoot'); }
+    else if (tag === 'body') autoClose('head');
+  };
+  const addText = (s, e, kind) => {
+    const raw = text.slice(s, e);
+    if (!raw.trim()) return;
+    const parent = top();
+    if (kind === 'raw') { parent.rawText = raw.slice(0, 400000); parent.rawLine = lineOf(s); } else parent.children.push({ text: decode(raw) });
+    let line = lineOf(s);
+    for (const seg of raw.split('\n')) { if (seg.trim()) events.push({ type: kind, line, text: decode(seg.trim()), parent }); line++; }
+  };
+  const closeTag = (tag, line) => {
+    let k = stack.length - 1;
+    while (k > 0 && stack[k].tag !== tag) k--;
+    if (k === 0) { events.push({ type: 'stray', line, tag }); return; }
+    while (stack.length - 1 > k) pop(OPTIONAL_END.has(top().tag) ? 'implied' : 'unclosed', line);
+    const el = pop('tag');
+    el.endLine = line;
+    events.push({ type: 'close', el, line });
+  };
+
+  while (i < n) {
+    if (rawEl) {
+      const re = new RegExp('</' + rawEl.tag + '(?![a-z0-9-])', 'gi');
+      re.lastIndex = i;
+      const m = re.exec(text);
+      const end = m ? m.index : n;
+      addText(i, end, rawEl.tag === 'script' || rawEl.tag === 'style' ? 'raw' : 'text');
+      i = end; rawEl = null;
+      continue;
+    }
+    if (text[i] !== '<') { let e = text.indexOf('<', i); if (e < 0) e = n; addText(i, e, 'text'); i = e; continue; }
+    if (text.startsWith('<!--', i)) {
+      const c = text.indexOf('-->', i + 4);
+      const e = c < 0 ? n : c + 3;
+      events.push({ type: 'comment', line: lineOf(i), endLine: lineOf(Math.max(i, e - 1)) });
+      i = e;
+      continue;
+    }
+    const c = text[i + 1] || '';
+    if (c === '!' || c === '?') {
+      const g = text.indexOf('>', i);
+      const e = g < 0 ? n : g + 1;
+      const body = text.slice(i, Math.min(e, i + 200));
+      if (/^<!doctype/i.test(body)) events.push({ type: 'doctype', line: lineOf(i), text: body });
+      else events.push({ type: 'comment', line: lineOf(i), endLine: lineOf(Math.max(i, e - 1)) });
+      i = e;
+      continue;
+    }
+    if (c === '/' && /[a-z]/i.test(text[i + 2] || '')) {
+      const gt = text.indexOf('>', i), lt = text.indexOf('<', i + 1);
+      const e = gt >= 0 && (lt < 0 || gt < lt) ? gt + 1 : lt < 0 ? n : lt;
+      const tag = (/^[^\s/>]+/.exec(text.slice(i + 2, Math.min(e, i + 80))) || [''])[0].toLowerCase();
+      closeTag(tag, lineOf(i));
+      i = e;
+      continue;
+    }
+    if (!/[a-z]/i.test(c)) { let e = text.indexOf('<', i + 1); if (e < 0) e = n; addText(i, e, 'text'); i = e; continue; }
+    const tk = readTag(text, i);
+    const tag = tk.tag, line = lineOf(i);
+    if (!foreign) implied(tag);
+    const isForeign = foreign > 0 || tag === 'svg' || tag === 'math';
+    const el = { tag, attrs: new Map(), attrList: [], children: [], parent: top(), depth: stack.length - 1, line, tagEndLine: lineOf(Math.max(i, tk.e - 1)), endLine: null, closed: null, foreign: isForeign, broken: tk.broken };
+    for (const a of tk.attrs) {
+      if (el.attrs.has(a.name)) continue;
+      el.attrs.set(a.name, decode(a.value));
+      el.attrList.push({ name: a.name, line: lineOf(a.s) });
+    }
+    top().children.push(el);
+    els.push(el);
+    events.push({ type: 'open', el, line });
+    i = tk.e;
+    if ((VOID.has(tag) && !isForeign) || (tk.selfClose && isForeign) || stack.length > MAX_DEPTH) {
+      el.closed = 'void';
+      el.endLine = el.tagEndLine;
+    } else {
+      stack.push(el);
+      if (tag === 'svg' || tag === 'math') foreign++;
+      if (RAWTEXT.has(tag)) rawEl = el;
+    }
+  }
+  while (stack.length > 1) pop(OPTIONAL_END.has(top().tag) ? 'implied' : 'unclosed', null);
+  return { root, els, events, unclosed };
+}
+
+// ---- 木の補助 ----
+function find(el, pred, limit = 100000) {
+  const st = el.children.slice().reverse();
+  let seen = 0;
+  while (st.length && seen < limit) {
+    const c = st.pop();
+    if (c.tag === undefined) continue;
+    seen++;
+    if (pred(c)) return c;
+    for (let k = c.children.length - 1; k >= 0; k--) st.push(c.children[k]);
+  }
+  return null;
+}
+function findAll(el, pred, cap = 2000) {
+  const out = [], st = el.children.slice().reverse();
+  while (st.length && out.length < cap) {
+    const c = st.pop();
+    if (c.tag === undefined) continue;
+    if (pred(c)) out.push(c);
+    for (let k = c.children.length - 1; k >= 0; k--) st.push(c.children[k]);
+  }
+  return out;
+}
+function textOf(el) {
+  let s = '';
+  const st = el.children.slice().reverse();
+  while (st.length && s.length < 160) {
+    const c = st.pop();
+    if (c.text !== undefined) s += c.text + ' ';
+    else if (c.tag !== 'script' && c.tag !== 'style') for (let k = c.children.length - 1; k >= 0; k--) st.push(c.children[k]);
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+const hasAncestor = (el, tag) => { for (let p = el.parent; p; p = p.parent) if (p.tag === tag) return true; return false; };
+const classes = (el) => (el.attrs.get('class') || '').split(/\s+/).filter(Boolean);
+const directText = (el) => el.children.some((c) => c.text !== undefined && c.text.trim());
+
+function urlInfo(v) {
+  const s = String(v || '').trim();
+  if (!s) return { kind: 'empty' };
+  if (s[0] === '#') { let id = s.slice(1); try { id = decodeURIComponent(id); } catch { /* そのまま使う */ } return { kind: 'hash', id }; }
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(s);
+  const scheme = m ? m[1].toLowerCase() : '';
+  if (s.startsWith('//') || scheme === 'http' || scheme === 'https') return { kind: 'external', host: clip(s.replace(/^[a-z0-9+.-]*:?\/\//i, '').split(/[/?#]/)[0], 40) };
+  if (scheme === 'mailto') return { kind: 'mail', to: clip(s.slice(7).split('?')[0], 40) };
+  if (scheme === 'tel') return { kind: 'tel', to: clip(s.slice(4), 24) };
+  if (scheme === 'javascript') return { kind: 'js' };
+  if (scheme === 'data') return { kind: 'data' };
+  if (scheme) return { kind: 'other', scheme };
+  return { kind: 'relative', path: s.split(/[?#]/)[0] };
+}
+// ZIP 内の相対参照を解決する。undefined=照合できない（ZIP なし・対象外の種類）、null=見つからない。
+function resolveRel(A, ref) {
+  if (!A.files) return undefined;
+  let p = String(ref).split(/[?#]/)[0];
+  if (!/\.(css|js|mjs|html?|json)$/i.test(p)) return undefined;
+  try { p = decodeURIComponent(p); } catch { /* そのまま使う */ }
+  const base = p.startsWith('/') ? [] : String(A.path || '').split('/').slice(0, -1);
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') { if (!base.length) return null; base.pop(); } else base.push(seg);
+  }
+  const out = base.join('/');
+  return A.files.has(out) ? out : null;
+}
+
+function roleGuess(el) {
+  const tryName = (name, from) => {
+    const out = [];
+    for (const w of splitIdentifier(name)) { const m = ROLE_WORDS[w]; if (m && !out.includes(m)) out.push(m); }
+    return out.length ? { text: out.slice(0, 3).join(''), from: `${from}「${clip(name, 30)}」` } : null;
+  };
+  const id = el.attrs.get('id');
+  let g = id ? tryName(id, 'ID ') : null;
+  if (!g) for (const c of classes(el).slice(0, 4)) { g = tryName(c, 'クラス名 '); if (g) break; }
+  return g;
+}
+function navInPage(el) {
+  const links = findAll(el, (x) => x.tag === 'a' && x.attrs.has('href'), 200);
+  return links.length > 0 && links.every((x) => (x.attrs.get('href') || '').trim()[0] === '#');
+}
+// 要素の役割名。終了タグの字幕とページ構成の要約に使う。
+function roleOf(el) {
+  const C = (text) => ({ text, conf: 'confirmed', why: 'HTML の要素の意味' });
+  const tag = el.tag, known = !!TAGS[tag], noun = known ? TAGS[tag][0] : `<${tag}> 要素`;
+  const aria = (el.attrs.get('aria-label') || '').trim();
+  if (aria) return { text: clip(aria, 30), conf: 'confirmed', why: 'aria-label 属性の値' };
+  if (tag === 'nav') return C((hasAncestor(el, 'header') ? 'ヘッダー内の' : hasAncestor(el, 'footer') ? 'フッター内の' : '') + (navInPage(el) ? 'ページ内メニュー' : 'メニュー'));
+  if (CAPTIONED[tag]) {
+    const c = el.children.find((x) => x.tag === CAPTIONED[tag]);
+    const t = c ? textOf(c) : '';
+    if (t) return { text: `「${clip(t, 24)}」の${noun}`, conf: 'confirmed', why: `中の <${CAPTIONED[tag]}> の文章` };
+  }
+  if (HEADED.has(tag)) {
+    const h = find(el, (x) => /^h[1-6]$/.test(x.tag), 80);
+    const t = h ? textOf(h) : '';
+    if (t) return { text: `「${clip(t, 24)}」の${noun}`, conf: 'guess', why: `中にある見出し（L${h.line}）の文章から` };
+  }
+  if (GUESSABLE.has(tag)) {
+    const g = roleGuess(el);
+    if (g) return { text: tag === 'form' && !g.text.includes('フォーム') ? g.text + 'フォーム' : g.text, conf: 'guess', why: `${g.from}から` };
+  }
+  if (tag === 'div' || tag === 'span' || !known) return { text: `L${el.line} から始まった${noun}`, conf: 'confirmed', why: '開始タグと終了タグの対応', plain: true };
+  return C(noun);
+}
+const formOf = (el, A) => {
+  const f = el.attrs.get('form');
+  if (f) { const t = (A.byId.get(f) || [])[0]; return t && t.tag === 'form' ? t : null; }
+  for (let p = el.parent; p; p = p.parent) if (p.tag === 'form') return p;
+  return null;
+};
+const isSubmit = (el) => {
+  const ty = (el.attrs.get('type') || '').toLowerCase();
+  return (el.tag === 'button' && (ty === '' || ty === 'submit')) || (el.tag === 'input' && (ty === 'submit' || ty === 'image'));
+};
+
+// ---- CSS / JS の走査（文字列として読むだけ）----
+function scanCss(text, file, base, out) {
+  const src = text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+  const stack = [];
+  let start = 0, line = base;
+  const lineAt = [];
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '\n') { line++; continue; }
+    if (ch === '{') {
+      const pre = src.slice(start, i).trim();
+      const ctx = stack.length ? stack[stack.length - 1] : null;
+      if (ctx && (ctx.rule || ctx.skip)) stack.push({ skip: true });
+      else if (pre[0] === '@') stack.push(/^@(media|supports|container|layer)\b/i.test(pre) ? { media: pre.replace(/\s+/g, ' ') } : { skip: true });
+      else {
+        let media = '';
+        for (const s of stack) if (s.media && /^@(media|container)/i.test(s.media)) media = s.media;
+        const startLine = line - (src.slice(start, i).split('\n').length - 

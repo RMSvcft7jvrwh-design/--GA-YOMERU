@@ -1,0 +1,46 @@
+{
+  "sha256": "ada771ec79e2a1ca3d73b4a1136e638ff4cf744cae4235c71e8f9d9e6c541955",
+  "bytes": 162131,
+  "parts": [
+    {
+      "name": "part-000.txt",
+      "bytes": 31128,
+      "sha256": "467413545b3f205c4254f73ecd289d6cb0e91f73de34ec6ec52acd2fa1ad7db3"
+    },
+    {
+      "name": "part-001.txt",
+      "bytes": 17728,
+      "sha256": "b5e41d7ad21f1706407614923b5a338be77f05bd0ddc57373e1a9baeb35e544d"
+    },
+    {
+      "name": "part-002.txt",
+      "bytes": 21064,
+      "sha256": "8b43e52de2a02fc754b7c978af3cb14820ffb5b808c6b321ae6f463d45ec7168"
+    },
+    {
+      "name": "part-003.txt",
+      "bytes": 21462,
+      "sha256": "91860ee7fbf866b12abaa45824508f3464544965ee0addec9280d480c90cd6ac"
+    },
+    {
+      "name": "part-004.txt",
+      "bytes": 18820,
+      "sha256": "e440e5e7babae6ba9fd6d64ff9c3900480ba50c001e42cb2909377b11dac2aba"
+    },
+    {
+      "name": "part-005.txt",
+      "bytes": 18578,
+      "sha256": "bdfb9369f1a544d92dec4eefe829a9093ee16744339dc78d53cab66170abc205"
+    },
+    {
+      "name": "part-006.txt",
+      "bytes": 18541,
+      "sha256": "7cc49f10d40875c2fbf8ded8837ee82c68c819002a3a43475cd480dc43a03733"
+    },
+    {
+      "name": "part-007.txt",
+      "bytes": 14810,
+      "sha256": "d900f3223986069e35a19f2281038ade2e41ff3227fdebe02d022af09656613c"
+    }
+  ]
+}

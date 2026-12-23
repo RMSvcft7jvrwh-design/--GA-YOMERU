@@ -1,0 +1,241 @@
+, jsIndex: null, base: null, docTitle: null, counts: { elements: doc.els.length, links: 0, images: 0, forms: 0, headings: 0 } };
+  const issue = (line, text, conf = 'confirmed') => { if (A.issues.length < 400) A.issues.push({ line, text, conf }); };
+  for (const el of doc.els) {
+    const id = el.attrs.get('id');
+    // template の中身は、複製されるまでページ上に存在しないので別に持つ。
+    if (id) push(el.inTpl ? A.tplById : A.byId, id, el);
+    if (el.inTpl || el.foreign) continue;
+    if (el.tag === 'a' && el.attrs.get('name')) A.anchors.add(el.attrs.get('name'));
+    if (el.tag === 'base' && el.attrs.has('href') && !A.base) A.base = { line: el.line, href: el.attrs.get('href').trim(), el };
+    if (el.tag === 'title' && !A.docTitle) A.docTitle = el;
+  }
+  for (const [id, list] of A.byId) if (list.length > 1) issue(list[1].line, `id="${clip(id, 30)}" が ${list.length} 箇所（L${list.slice(0, 5).map((e) => e.line).join('、L')}）で重複しています。ID はページ内で一つだけにする決まりで、リンクやラベルの対象になるのは最初の 1 つ（L${list[0].line}）です。`);
+  for (const el of doc.unclosed) issue(el.line, `L${el.line} の <${el.tag}> に対応する閉じタグ </${el.tag}> が見つかりません（${el.closedAt ? `L${el.closedAt} で親が閉じられた時点` : 'ファイルの最後'}で閉じたものとして読みました）。`);
+  for (const ev of doc.events) if (ev.type === 'stray') issue(ev.line, `L${ev.line} の閉じタグ </${ev.tag}> に対応する開始タグが見つかりません。`);
+  const cssRules = [], jsRefs = [];
+  for (const el of doc.els) {
+    const at = el.attrs, tag = el.tag;
+    if (el.broken) issue(el.line, `L${el.line} の <${tag}> タグが「>」や引用符で正しく閉じられていません（読める範囲で解釈しました）。`);
+    if (/^h[1-6]$/.test(tag)) A.counts.headings++;
+    if (tag === 'img') { A.counts.images++; if (!at.has('alt')) issue(el.line, `L${el.line} の画像に代わりの説明（alt）がありません。`); }
+    if (tag === 'form') A.counts.forms++;
+    if ((tag === 'a' || tag === 'area') && at.has('href')) {
+      A.counts.links++;
+      const u = urlInfo(at.get('href'));
+      if (u.kind === 'hash' && u.id) {
+        push(A.inRefs, u.id, el.line);
+        if (!A.byId.has(u.id) && !A.anchors.has(u.id) && u.id.toLowerCase() !== 'top') {
+          const tp = A.tplById.has(u.id) ? '（同じ id は template の中にありますが、複製されるまでページ上には存在しません）' : '';
+          if (A.base) issue(el.line, `L${el.line} のリンクが指定する #${clip(u.id, 30)} に当たる id の要素は、このファイル内にありません${tp}。ただし L${A.base.line} の <base> があるため移動先は別のページになる可能性があり、リンク切れかどうかは判断できません。`, 'unknown');
+          else issue(el.line, `L${el.line} のリンクの移動先 #${clip(u.id, 30)} に当たる id="${clip(u.id, 30)}" の要素が、このファイル内にありません${tp}。`);
+        }
+      } else if (u.kind === 'relative' && resolveRel(A, u.path) === null) issue(el.line, `L${el.line} のリンク先「${clip(u.path, 40)}」が、読み込んだ ZIP の中に見つかりません。`);
+    }
+    if (tag === 'label') {
+      let t = null, why = '', bad = null;
+      if (at.has('for')) {
+        const f = at.get('for'), c = idTarget(A, el, f);
+        if (!c) why = 'missing';
+        else if (isLabelable(c)) t = c;
+        else {
+          bad = c; why = c.tag === 'input' ? 'hidden' : 'kind';
+          issue(el.line, `L${el.line} の for="${clip(f, 30)}" が指す要素（L${c.line} の <${clip(c.tag, 16)}>${why === 'hidden' ? '、type="hidden"' : ''}）は、ラベルを付けられる部品（表示される入力欄・ボタンなど）ではないため、ラベルは結び付きません。`);
+        }
+      } else {
+        t = find(el, isLabelable, 200);
+        if (!t) { bad = find(el, (x) => x.tag === 'input', 200); if (bad) why = 'hidden'; }
+      }
+      el.labelTarget = t; el.labelWhy = why; el.labelBad = bad;
+      if (t && !A.labelOf.has(t)) A.labelOf.set(t, el);
+    }
+    if (isSubmit(el)) { const f = formOf(el, A); if (f) push(A.submits, f, el); }
+    for (const name of IDREFS) {
+      if (!at.has(name) || (name === 'form' && tag === 'form')) continue;
+      for (const id of at.get(name).split(/\s+/).filter(Boolean).slice(0, 8)) {
+        const c = idTarget(A, el, id);
+        if (!c) issue(el.line, `L${el.line} の ${name}="${clip(id, 30)}" が指す id の要素が、このファイル内にありません${A.tplById.has(id) ? '（同じ id は template の中にありますが、複製されるまでページ上には存在しません）' : ''}。`);
+        else if (name === 'form' && c.tag !== 'form') issue(el.line, `L${el.line} の form="${clip(id, 30)}" が指す要素（L${c.line} の <${clip(c.tag, 16)}>）は form 要素ではないため、この部品はどのフォームにも属しません。`);
+        else if (name === 'list' && c.tag !== 'datalist') issue(el.line, `L${el.line} の list="${clip(id, 30)}" が指す要素（L${c.line} の <${clip(c.tag, 16)}>）は datalist 要素ではないため、入力候補として使われません。`);
+      }
+    }
+    let res = null;
+    if (tag === 'link' && /\bstylesheet\b/i.test(at.get('rel') || '') && at.has('href')) res = ['CSS', at.get('href')];
+    else if (tag === 'script' && at.has('src')) res = ['JavaScript', at.get('src')];
+    else if (tag === 'iframe' && at.has('src')) res = ['埋め込みページ', at.get('src')];
+    if (res && A.resources.length < 200) {
+      const u = urlInfo(res[1]);
+      const file = u.kind === 'relative' ? resolveRel(A, u.path) : undefined;
+      let note;
+      if (u.kind === 'external') note = `外部サイト（${u.host}）から読み込む指定`;
+      else if (file) note = 'ZIP 内にあります';
+      else if (file === null) { note = '読み込んだ ZIP の中に見つかりません'; issue(el.line, `L${el.line} が参照する${res[0]}「${clip(res[1], 40)}」が、読み込んだ ZIP の中に見つかりません。`); }
+      else if (u.kind === 'relative') note = A.base ? `相対指定（L${A.base.line} の <base> の基準 URL から解決。中身は未確認）` : '同じサイト内のファイル（中身は未確認）';
+      else note = '特殊な指定';
+      A.resources.push({ kind: res[0], ref: clip(res[1], 80), line: el.line, file: file || null, note, conf: 'confirmed' });
+      if (file && res[0] === 'CSS') scanCss(A.files.get(file), file, 1, cssRules);
+      if (file && res[0] === 'JavaScript') scanJs(A.files.get(file), file, 1, jsRefs);
+    }
+    if (tag === 'style' && el.rawText) scanCss(el.rawText, null, el.rawLine, cssRules);
+    if (tag === 'script' && el.rawText && !at.has('src') && !/json/i.test(at.get('type') || '')) scanJs(el.rawText, null, el.rawLine, jsRefs);
+  }
+  if (cssRules.length) {
+    A.cssIndex = new Map();
+    for (const r of cssRules) for (const s of cssSubjects(r.sel)) push(A.cssIndex, s.id ? 'i:' + s.id : 'c:' + s.cls[0], { rule: r, subj: s });
+  }
+  if (jsRefs.length) { A.jsIndex = new Map(); for (const r of jsRefs) push(A.jsIndex, r.key, r); }
+  A.issues.sort((a, b) => a.line - b.line);
+  return A;
+}
+function cssCandidates(el, A) {
+  const id = el.attrs.get('id') || '', cls = classes(el), out = [], seen = new Set();
+  for (const key of (id ? ['i:' + id] : []).concat(cls.map((c) => 'c:' + c))) {
+    for (const { rule, subj } of A.cssIndex.get(key) || []) {
+      if (seen.has(rule) || out.length >= 6) continue;
+      if (subj.tag && subj.tag !== el.tag) continue;
+      if (subj.id && subj.id !== id) continue;
+      if (!subj.cls.every((c) => cls.includes(c))) continue;
+      seen.add(rule);
+      out.push(rule);
+    }
+  }
+  return out;
+}
+
+// ---- 属性 1 個の説明。文字列=確定の文、null=説明不要、undefined=未収録 ----
+function attrSentence(el, name, v, A) {
+  const q = `「${clip(v, 30)}」`;
+  const ref = (id) => { const c = idTarget(A, el, id); return c ? `（L${c.line}）` : '（ただし、その id の要素はこのファイル内に見つかりません）'; };
+  const first = (v.split(/\s+/).filter(Boolean)[0]) || '';
+  if (name.startsWith('data-')) return `JavaScript や CSS から使うための独自データ「${name.slice(5)}」に${v ? q : '空の値'}を持たせています（何に使うかはこのページの作り次第です）。`;
+  if (name.startsWith('aria-')) {
+    switch (name.slice(5)) {
+      case 'label': return `読み上げソフト向けの名前は${q}です。`;
+      case 'hidden': return v === 'true' ? '読み上げソフトからは隠します（飾りなどに使う指定）。' : '読み上げソフトから隠さない指定です。';
+      case 'expanded': return `開閉状態を「${v === 'true' ? '開いている' : '閉じている'}」と読み上げソフトに伝えます（最初の値。切り替えは JavaScript が行う前提の指定です）。`;
+      case 'controls': return `id「${clip(first, 24)}」の要素${ref(first)}を操作する部品であることを、読み上げソフトに伝えます。`;
+      case 'labelledby': return `読み上げ用の名前として、id「${clip(first, 24)}」の要素${ref(first)}の文章を使います。`;
+      case 'describedby': return `補足説明として、id「${clip(first, 24)}」の要素${ref(first)}の文章を読み上げソフトに伝えます。`;
+      case 'current': return '今いる場所（現在のページや項目）であることを読み上げソフトに伝えます。';
+      case 'live': return '内容が書き換わったときに、読み上げソフトへ知らせる領域にします。';
+      case 'haspopup': return '押すとメニューなどが開く部品であることを読み上げソフトに伝えます。';
+      case 'modal': return 'この部分が開いている間、ほかの部分は操作できないことを読み上げソフトに伝えます。';
+      case 'required': return '入力必須であることを読み上げソフトに伝えます。';
+      case 'disabled': return '無効な状態であることを読み上げソフトに伝えます（これだけでは実際の操作は止まりません）。';
+      case 'selected': case 'checked': case 'pressed': return `選択・オンの状態を「${clip(v, 10)}」と読み上げソフトに伝えます（最初の値）。`;
+      default: return `読み上げソフト向けの補足情報 ${name} を${q}に設定しています。`;
+    }
+  }
+  if (/^on[a-z]+$/.test(name)) return `「${EVENTS[name.slice(2)] || name.slice(2)}」のときに実行する JavaScript が直接書かれています（このアプリは実行しません）。`;
+  if (el.foreign && !['id', 'class', 'role', 'lang', 'title'].includes(name)) return null;
+  const ok = APPLIES[name];
+  if (ok && !ok.includes(el.tag) && !el.tag.includes('-')) return `${name} 属性は <${clip(el.tag, 20)}> では HTML 標準の効果を持ちません（書き間違いか、CSS・JavaScript 用の目印の可能性があります）。`;
+  switch (name) {
+    case 'id': {
+      if (el.inTpl) return `ID は「${clip(v, 30)}」です（template の中にあるため、複製されるまでページ上には存在しません）。`;
+      const dup = A.byId.get(v) || [], refs = A.inRefs.get(v) || [];
+      let t = `ID（ページ内で一つだけにする決まりの名前）は「${clip(v, 30)}」です。`;
+      if (refs.length) t += `L${refs.slice(0, 3).join('、L')} のリンクがこの ID を移動先に指定しています${A.base ? `（L${A.base.line} の <base> があるため、実際にここへ移動するとは限りません）` : ''}。`;
+      if (dup.length > 1) t += `ただし同じ ID が L${dup.filter((e) => e !== el).slice(0, 3).map((e) => e.line).join('、L')} にもあり、重複しています（リンクやラベルの対象になるのは、最初の L${dup[0].line} の方です）。`;
+      return t;
+    }
+    case 'class': { const cs = v.split(/\s+/).filter(Boolean); return cs.length ? `クラス名${cs.slice(0, 5).map((c) => `「${clip(c, 24)}」`).join('')}${cs.length > 5 ? 'など' : ''}を付けています（CSS での見た目の指定や JavaScript からの目印に使う名前）。` : null; }
+    case 'lang': { const k = v.toLowerCase().split('-')[0]; return `内容の言語は${LANGS[k] ? `${LANGS[k]}（${v}）` : `「${clip(v, 12)}」`}です。`; }
+    case 'title': return `マウスを乗せたときなどに出る補足説明は${q}です。`;
+    case 'hidden': return 'hidden 属性により、最初は表示されません（CSS で上書きされていない場合）。';
+    case 'style': return 'この要素に直接、見た目の指定（CSS）を書いています。';
+    case 'role': return `読み上げソフトなどに対して、役割を「${ROLES[v.toLowerCase()] || clip(v, 20)}」（${clip(v, 20)}）と伝えます。`;
+    case 'tabindex': return v.trim() === '-1' ? 'Tab キーでは選ばれないようにしています（JavaScript からは選べます）。' : 'Tab キーで選べるようにしています。';
+    case 'disabled':
+      if (el.tag === 'fieldset') return '中の部品をまとめて無効（操作できない状態）にしています（最初の legend の中にある部品は除きます）。';
+      if (el.tag === 'option' || el.tag === 'optgroup') return '選べない状態（無効）にしています。';
+      if (el.tag === 'link') return 'このファイルの読み込みを無効にしています。';
+      return '無効（操作できない状態）にしています。無効な部品の値はフォームの送信内容に含まれません。';
+    case 'required': return '入力必須の指定です（未入力だとブラウザの入力チェックで送信が止まります。novalidate の指定や JavaScript による送信では働かないことがあります）。';
+    case 'readonly': return '読み取り専用（書き換え不可）にしています。';
+    case 'checked': return '最初からチェックされた状態にしています。';
+    case 'selected': return '最初から選ばれた状態にしています。';
+    case 'multiple': return '複数を選べるようにしています。';
+    case 'autofocus': return 'ページを開いたとき、最初にここへ入力位置を合わせます。';
+    case 'placeholder': return `未入力のあいだ、入力例として${q}を薄く表示します。`;
+    case 'value': return el.tag === 'option' ? `選んだときに送られる値は${q}です。` : el.tag === 'input' || el.tag === 'button' ? `値（最初の内容、または送信される値）は${q}です。` : `値は${q}です。`;
+    case 'name':
+      if (el.tag === 'a') return `古い書き方の目印（name）${q}を付けています。`;
+      return ['input', 'select', 'textarea', 'button'].includes(el.tag) ? `送信時の項目名は${q}です。` : `名前（name）は${q}です。`;
+    case 'type': return `種類（type）は${q}です。`;
+    case 'target': return v === '_blank' ? '新しいタブ（ウィンドウ）で開きます。' : `開く場所（target）は${q}です。`;
+    case 'rel': {
+      const r = v.toLowerCase().split(/\s+/), out = [];
+      if (r.includes('noopener') || r.includes('noreferrer')) out.push('開いた先のページに、元のページの情報を渡さない安全のための指定があります。');
+      if (r.includes('nofollow')) out.push('検索エンジンに、このリンクをたどらないよう伝えます。');
+      return out.length ? out.join('') : `リンク先との関係（rel）は${q}です。`;
+    }
+    case 'download': return 'クリックすると、開く代わりにファイルとして保存するよう求める指定です。';
+    case 'width': return el.attrs.has('height') ? `表示サイズは 幅 ${clip(v, 10)}・高さ ${clip(el.attrs.get('height'), 10)} です。` : `幅は ${clip(v, 10)} です。`;
+    case 'height': return el.attrs.has('width') ? null : `高さは ${clip(v, 10)} です。`;
+    case 'loading': return v.toLowerCase() === 'lazy' ? '画面に近づくまで読み込みを遅らせます（表示の高速化のため）。' : null;
+    case 'decoding': case 'fetchpriority': case 'referrerpolicy': case 'nonce': case 'xmlns': case 'frameborder': case 'spellcheck': case 'translate': case 'is': case 'slot': case 'inputmode': case 'enterkeyhint': case 'itemscope': case 'itemprop': case 'itemtype': case 'wrap': case 'charset':
+      return null;
+    case 'alt': return `代わりの説明（alt）は${q}です。`;
+    case 'href': return `参照先（href）は${q}です。`;
+    case 'src': return `読み込み元（src）は${q}です。`;
+    case 'srcset': return '画面の大きさや解像度に応じた複数の画像候補（srcset）を指定しています。';
+    case 'sizes': return '画像をどのくらいの幅で表示するかの目安（sizes）を指定しています。';
+    case 'media': return `条件「${clip(v, 30)}」に合うときだけ使われます。`;
+    case 'for': return `id${q}の要素${ref(v)}に結び付けています。`;
+    case 'form': return formRef(A, el, v).text;
+    case 'list': { const c = idTarget(A, el, v); return c && c.tag !== 'datalist' ? `list 属性が指す id${q}の要素（L${c.line} の <${clip(c.tag, 16)}>）は datalist 要素ではないため、入力候補として使われません。` : `入力候補として id${q}の一覧${ref(v)}を使います。`; }
+    case 'action': return `送信先は${q}です。`;
+    case 'method': return `送信方法は ${clip(v, 10).toUpperCase()} です。`;
+    case 'enctype': return /multipart/i.test(v) ? 'ファイルなどを送れる形式で送信します。' : `送信データの形式（enctype）は${q}です。`;
+    case 'novalidate': return '送信前のブラウザによる入力チェックを行いません。';
+    case 'maxlength': return `最大 ${clip(v, 8)} 文字まで入力できます。`;
+    case 'minlength': return `最低 ${clip(v, 8)} 文字の入力が必要です。`;
+    case 'min': return `最小値は ${clip(v, 12)} です。`;
+    case 'max': return `最大値は ${clip(v, 12)} です。`;
+    case 'step': return `値の刻みは ${clip(v, 8)} です。`;
+    case 'pattern': return '入力できる形式を正規表現で制限しています。';
+    case 'autocomplete': return v.toLowerCase() === 'off' ? '入力の自動補完を使いません。' : `自動補完の種類は${q}です。`;
+    case 'accept': return `選べるファイルの種類を${q}に絞ります。`;
+    case 'cols': case 'rows': return `入力欄の大きさ（${name === 'cols' ? '横の文字数' : '行数'}）は ${clip(v, 6)} です。`;
+    case 'colspan': return `横に ${clip(v, 4)} 列ぶんを結合します。`;
+    case 'rowspan': return `縦に ${clip(v, 4)} 行ぶんを結合します。`;
+    case 'scope': return `この見出しセルは${v === 'col' ? '列' : v === 'row' ? '行' : q}に対する見出しです。`;
+    case 'controls': return '再生・停止などの操作部品を表示します。';
+    case 'autoplay': return '自動で再生を始める指定です（ブラウザの設定で止められることがあります）。';
+    case 'loop': return '最後まで再生したら最初からくり返します。';
+    case 'muted': return '最初は音を消した状態にします。';
+    case 'playsinline': return 'スマートフォンでも全画面にせず、その場で再生します。';
+    case 'poster': return `再生前に表示する画像は${q}です。`;
+    case 'preload': return '再生前にどこまで読み込むかの指定があります。';
+    case 'crossorigin': case 'integrity': return name === 'integrity' ? '読み込むファイルが改ざんされていないか確認するための情報が付いています。' : null;
+    case 'async': return '読み込みを待たずにページの表示を進め、準備ができしだい実行する指定です。';
+    case 'defer': return 'ページの読み込みが終わってから実行する指定です。';
+    case 'open': return '最初から開いた状態にします。';
+    case 'contenteditable': return '利用者がこの部分を直接書き換えられるようにします。';
+    case 'draggable': return 'ドラッグで動かせる部品にします。';
+    case 'dir': return `文字の向きは${v.toLowerCase() === 'rtl' ? '右から左' : v.toLowerCase() === 'ltr' ? '左から右' : q}です。`;
+    case 'allow': return '埋め込み先に許可する機能を指定しています。';
+    case 'allowfullscreen': return '全画面表示を許可します。';
+    case 'sandbox': return '埋め込み先の動作を制限する安全設定が付いています。';
+    case 'start': return `番号を ${clip(v, 6)} から始めます。`;
+    case 'reversed': return '番号を大きい方から小さい方へ振ります。';
+    case 'datetime': return `機械が読める日時は${q}です。`;
+    case 'cite': return `引用元は${q}です。`;
+    case 'content': return `内容（content）は${q}です。`;
+    case 'popover': return '必要なときだけ重ねて表示する部品（ポップオーバー）にします。';
+    case 'popovertarget': return `押すと id${q}のポップオーバー${ref(v)}を開閉します。`;
+    case 'label': return `表示名は${q}です。`;
+    case 'kind': case 'srclang': case 'default': return null;
+    default: return undefined;
+  }
+}
+
+// ---- 要素 1 個の説明（確定の主文・推測の補足・不明の補足を分ける）----
+function describe(el, A) {
+  const main = [], sups = [], jump = [], used = new Set(), at = el.attrs, tag = el.tag;
+  let conf = 'confirmed', pressDone = false;
+  const has = (n) => at.has(n);
+  const get = (n) => { used.add(n); return (at.get(n) || '').trim(); };
+  const sameLine = el.closed === 'tag' && el.endLine === el.line;
+  const B = A.base;
+  c

@@ -1,0 +1,146 @@
+{
+  "menu": {
+    "expected_rows": 6,
+    "before_rows": 6,
+    "after_rows": 6,
+    "before_conf": {
+      "guess": 6
+    },
+    "after_conf": {
+      "confirmed": 6
+    }
+  },
+  "meta": {
+    "expected_rows": 1,
+    "before_rows": 1,
+    "after_rows": 1,
+    "before_conf": {
+      "guess": 1
+    },
+    "after_conf": {
+      "confirmed": 1
+    }
+  },
+  "faq": {
+    "expected_rows": 7,
+    "before_rows": 7,
+    "after_rows": 7,
+    "before_conf": {
+      "guess": 5,
+      "unknown": 2
+    },
+    "after_conf": {
+      "confirmed": 6,
+      "guess": 1
+    }
+  },
+  "form": {
+    "expected_rows": 7,
+    "before_rows": 7,
+    "after_rows": 7,
+    "before_conf": {
+      "guess": 7
+    },
+    "after_conf": {
+      "confirmed": 6,
+      "guess": 1
+    }
+  },
+  "product": {
+    "expected_rows": 6,
+    "before_rows": 6,
+    "after_rows": 6,
+    "before_conf": {
+      "guess": 3,
+      "unknown": 3
+    },
+    "after_conf": {
+      "confirmed": 5,
+      "guess": 1
+    }
+  },
+  "multi": {
+    "expected_rows": 7,
+    "before_rows": 7,
+    "after_rows": 7,
+    "before_conf": {
+      "none": 1,
+      "guess": 6
+    },
+    "after_conf": {
+      "none": 1,
+      "confirmed": 6
+    }
+  },
+  "compact": {
+    "expected_rows": 1,
+    "before_rows": 1,
+    "after_rows": 1,
+    "before_conf": {
+      "guess": 1
+    },
+    "after_conf": {
+      "confirmed": 1
+    }
+  },
+  "malformed": {
+    "expected_rows": 6,
+    "before_rows": 6,
+    "after_rows": 6,
+    "before_conf": {
+      "guess": 6
+    },
+    "after_conf": {
+      "confirmed": 6
+    }
+  },
+  "broken": {
+    "expected_rows": 6,
+    "before_rows": 6,
+    "after_rows": 6,
+    "before_conf": {
+      "guess": 6
+    },
+    "after_conf": {
+      "confirmed": 6
+    }
+  },
+  "standard": {
+    "expected_rows": 7,
+    "before_rows": 7,
+    "after_rows": 7,
+    "before_conf": {
+      "unknown": 7
+    },
+    "after_conf": {
+      "confirmed": 7
+    }
+  },
+  "hostile": {
+    "expected_rows": 4,
+    "before_rows": 4,
+    "after_rows": 4,
+    "before_conf": {
+      "guess": 3,
+      "unknown": 1
+    },
+    "after_conf": {
+      "confirmed": 4
+    }
+  },
+  "actualLP": {
+    "expected_rows": 188,
+    "before_rows": 188,
+    "after_rows": 188,
+    "before_conf": {
+      "guess": 161,
+      "unknown": 17,
+      "none": 10
+    },
+    "after_conf": {
+      "confirmed": 151,
+      "guess": 27,
+      "none": 10
+    }
+  }
+}

@@ -1,0 +1,326 @@
+++) row(l).cont = el;
+      for (const [line, parts] of d.byLine) row(line).items.push({ type: 'attr', conf: 'confirmed', text: `（L${el.line} の <${el.tag}> の続き）${parts.join('')}`, sups: [], jump: [{ label: `開始タグ L${el.line}`, line: el.line }] });
+    } else if (ev.type === 'close') {
+      const el = ev.el;
+      if (el.endLine === el.line) continue;
+      const r = roleOf(el);
+      const text = r.plain ? `${r.text}の終わりです。` : `${r.text}の終わりです。（L${el.line} から${r.conf === 'guess' ? `。名前は${r.why}の推測` : ''}）`;
+      row(ev.line).items.push({ type: 'close', conf: r.conf, text, sups: [], jump: [{ label: `開始タグ L${el.line}`, line: el.line }] });
+    } else if (ev.type === 'text') {
+      if (ev.parent.folded && ev.parent.line === ev.line) continue;
+      row(ev.line).items.push({ type: 'text', conf: 'confirmed', text: `「${clip(ev.text, 40)}」という文字を書きます。`, sups: [], jump: [] });
+    } else if (ev.type === 'raw') {
+      if (!row(ev.line).raw) row(ev.line).raw = ev.parent;
+    } else if (ev.type === 'comment') {
+      for (let l = ev.line; l <= ev.endLine; l++) row(l).comment = true;
+    } else if (ev.type === 'doctype') {
+      row(ev.line).items.push({ type: 'open', conf: 'confirmed', text: /^<!doctype\s+html\s*>/i.test(ev.text) ? 'この文書が HTML（現在の標準の書き方）で書かれていることを、最初に宣言します。' : 'この文書の種類（古い形式の HTML など）を最初に宣言します。', sups: [], jump: [] });
+    } else if (ev.type === 'stray') {
+      row(ev.line).items.push({ type: 'open', conf: 'confirmed', text: `閉じタグ </${clip(ev.tag, 20)}> がありますが、対応する開始タグが見つかりません（書き間違いの可能性があります）。`, sups: [], jump: [] });
+    }
+  }
+
+  const BASE_EV = 'HTML 構造解析（開始タグと終了タグの対応付け・HTML 仕様上の要素と属性の意味・ファイル内の参照関係）に基づく';
+  const MARK = { guess: '【推測】', unknown: '【不明】' };
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i], r = rows[i];
+    let kind, sub, conf = null, ev = [], parts, jump;
+    if (r.items.length) {
+      const shown = r.items.slice(0, 8);
+      sub = shown.map((x) => x.text + x.sups.map((s) => MARK[s.conf] + s.text).join('')).join(' ／ ');
+      if (r.items.length > shown.length) sub += ` ／ …この行にはほかに ${r.items.length - shown.length} 個の部品があります（概要の「HTML 構造ツリー」で確認できます）`;
+      conf = worst(r.items.map((x) => x.conf));
+      kind = r.items.every((x) => x.type === 'close') ? 'close' : 'stmt';
+      parts = [];
+      jump = [];
+      for (const x of r.items.slice(0, 20)) {
+        parts.push({ conf: x.conf, text: x.text });
+        for (const s of x.sups) parts.push({ conf: s.conf, text: s.text });
+        for (const j of x.jump) if (jump.length < 12) jump.push(j);
+      }
+      ev = [BASE_EV];
+      if (parts.some((p) => p.conf === 'guess')) ev.push('「推測」の部分はクラス名・ID・見出しの文章・名前の一致からの候補で、確定ではない');
+      if (parts.some((p) => p.conf === 'unknown')) ev.push('「不明」の部分は辞書未収録、または JavaScript 次第で決まる内容');
+    } else if (!text.trim()) { kind = 'blank'; sub = ''; }
+    else if (r.comment) { kind = 'comment'; sub = 'コメント（作った人のメモ。画面には表示されません）'; }
+    else if (r.raw) { kind = 'cont'; sub = `↑ L${r.raw.line} の <${r.raw.tag}> の中身（${r.raw.tag === 'style' ? 'CSS' : 'JavaScript など'}。HTML ではないため、ここでは説明しません。実行もしません）`; }
+    else if (r.cont) { kind = 'cont'; sub = `↑ L${r.cont.line} の <${r.cont.tag}> タグの続き`; }
+    else { kind = 'other'; sub = '（この行の説明は未対応）'; conf = 'unknown'; ev = ['対応する説明規則がない']; }
+    const line = { n: i + 1, text, sub, conf, kind, ev, ids: r.ids };
+    if (parts) line.parts = parts;
+    if (jump && jump.length) line.jump = jump;
+    out.push(line);
+  }
+
+  const defs = [];
+  for (const [id, list] of A.byId) for (const el of list) if (defs.length < 500) defs.push({ name: id, kind: 'block', line: el.line, endLine: el.endLine || el.line, container: null, depth: 0 });
+  defs.sort((a, b) => a.line - b.line);
+  const tree = doc.els.slice(0, 1500).map((el) => {
+    const id = el.attrs.get('id'), c = classes(el)[0];
+    const noun = TAGS[el.tag] ? TAGS[el.tag][0] : el.foreign && SVG_PARTS[el.tag] ? SVG_PARTS[el.tag] : '';
+    return { depth: el.depth, line: el.line, label: `<${clip(el.tag, 24)}>${id ? ' #' + clip(id, 20) : ''}${c ? ' .' + clip(c, 20) : ''}${noun ? ' ― ' + noun : ''}` };
+  });
+  const warnings = [
+    'HTML は構造解析（タグの対応付けと参照関係の照合）で説明しています。読み込んだ HTML やスクリプトは実行せず、画像・CSS・JavaScript などの外部リソースも一切読み込みません。',
+    '「確」は HTML の仕様とこのファイル内の参照関係から言える内容だけです。クラス名・ID・周辺の文章からの推測は【推測】と明記して分けています。',
+  ];
+  if (A.issues.length) warnings.push(`参照関係・構造の確認で ${A.issues.length} 件の指摘があります（「概要」に一覧があります。最初は L${A.issues[0].line}）。`);
+  if (doc.els.length > tree.length) warnings.push(`要素が多いため、構造ツリーは先頭 ${tree.length} 個までです。`);
+  return { lines: out, defs, warnings, html: { outline: buildOutline(doc.root, A), issues: A.issues, resources: A.resources, tree, counts: A.counts } };
+}
+<<<END FILE>>>
+<<<FILE src/core/analyze.js>>>
+// 解析パイプライン: 入力検証 → 言語判定 → 構文木 → 規則照合 → 行字幕 → 全体概要。
+// 構文解析器は getParser(lang) として注入する（ブラウザでは worker.js、テストでは Node から）。
+import { LIMITS } from './limits.js';
+import { detectLanguage, LANG_LABELS } from './detect.js';
+import { Engine } from './explain.js';
+import { java } from './lang-java.js';
+import { javascript } from './lang-javascript.js';
+import { python } from './lang-python.js';
+import { analyzeSimple } from './simple.js';
+import { analyzeHtml } from './html.js';
+
+export const TREE = { java, javascript, python };
+const SIMPLE = new Set(['sql', 'html', 'css']);
+
+export class InputError extends Error {
+  constructor(message) { super(message); this.name = 'InputError'; }
+}
+
+export function validateText(text) {
+  if (typeof text !== 'string') throw new InputError('入力がテキストではありません');
+  if (text.length > LIMITS.maxTextChars) throw new InputError(`入力が大きすぎます（${text.length} 文字、上限 ${LIMITS.maxTextChars} 文字）`);
+  if (text.includes('\0')) throw new InputError('バイナリデータのようです（テキストとして読めません）');
+  const norm = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = norm.split('\n');
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  if (lines.length > LIMITS.maxLines) throw new InputError(`行数が多すぎます（${lines.length} 行、上限 ${LIMITS.maxLines} 行）`);
+  return { norm, lines };
+}
+
+function countErrors(n, cap = 500) {
+  let c = 0;
+  const has = (x) => (typeof x.hasError === 'function' ? x.hasError() : !!x.hasError);
+  const miss = (x) => (typeof x.isMissing === 'function' ? x.isMissing() : !!x.isMissing);
+  const go = (x) => {
+    if (c >= cap) return;
+    if (x.type === 'ERROR' || miss(x)) c += 1 + (x.endPosition.row - x.startPosition.row);
+    if (!has(x)) return;
+    for (const k of x.children) if (k) go(k);
+  };
+  go(n);
+  return c;
+}
+
+function stats(lines) {
+  const s = { total: lines.length, meaningful: 0, confirmed: 0, guess: 0, unknown: 0, blank: 0, comment: 0, structural: 0 };
+  for (const l of lines) {
+    if (l.kind === 'stmt' || l.kind === 'other' || l.kind === 'err') { s.meaningful++; s[l.conf || 'unknown']++; }
+    else if (l.kind === 'blank') s.blank++;
+    else if (l.kind === 'comment') s.comment++;
+    else s.structural++;
+  }
+  return s;
+}
+
+function emptyOverview() {
+  return { structure: [], order: [], calls: [], unresolved: [], imports: [], counts: {} };
+}
+
+// projectFiles: ZIP 読込時だけ渡される Map（パス → 本文）。HTML から参照される CSS/JS の照合に使う。
+export async function analyzeText({ path = '', text, langOverride = '', getParser, projectFiles = null }) {
+  const { norm, lines } = validateText(text);
+  const warnings = [];
+  let detection, lang;
+  if (langOverride) {
+    lang = langOverride;
+    detection = { lang, confidence: 'manual', method: '手動指定', candidates: [] };
+  } else {
+    detection = detectLanguage(path, norm);
+    lang = detection.lang;
+    if (lang && detection.confidence === 'low') {
+      const tries = detection.candidates.map((c) => c.lang).filter((l) => TREE[l]).slice(0, 3);
+      if (tries.length > 1 && getParser) {
+        let best = null;
+        for (const l of tries) {
+          const parser = await getParser(l);
+          const tree = parser.parse(norm);
+          const errs = countErrors(tree.rootNode);
+          if (tree.delete) tree.delete();
+          if (!best || errs < best.errs) best = { lang: l, errs };
+        }
+        if (best && TREE[lang]) lang = best.lang;
+        detection = { ...detection, lang, method: '特徴量＋構文解析の試行' };
+      }
+      warnings.push(`言語の自動判定は不確実です（${LANG_LABELS[lang] || lang} と推測）。違う場合は言語を手動で選び直してください。`);
+    }
+  }
+  const base = { path, lang: lang || 'unknown', langLabel: LANG_LABELS[lang] || '不明', detection, warnings, errors: [], defs: [], decls: [] };
+
+  if (!lang || (!TREE[lang] && !SIMPLE.has(lang) && lang !== 'typescript')) {
+    warnings.push(lang ? `${lang} は未対応の言語です。原文のみ表示します。` : '言語を判定できませんでした。言語を手動で選ぶと説明を表示できます。');
+    const out = lines.map((t, i) => (t.trim()
+      ? { n: i + 1, text: t, sub: '（言語が不明なため説明なし）', conf: 'unknown', kind: 'other', ev: ['言語が判定できない、または未対応'], ids: [] }
+      : { n: i + 1, text: t, sub: '', conf: null, kind: 'blank', ev: [], ids: [] }));
+    return { ...base, lang: 'unknown', langLabel: LANG_LABELS.unknown, lines: out, overview: emptyOverview(), stats: stats(out) };
+  }
+
+  if (lang === 'html') {
+    const r = analyzeHtml(norm, lines, { path, files: projectFiles instanceof Map ? projectFiles : null });
+    for (const w of r.warnings) warnings.push(w);
+    const ov = emptyOverview();
+    ov.structure = r.defs;
+    ov.html = r.html;
+    return { ...base, langLabel: 'HTML（構造解析）', lines: r.lines, overview: ov, defs: r.defs, stats: stats(r.lines) };
+  }
+
+  if (SIMPLE.has(lang)) {
+    warnings.push(`${LANG_LABELS[lang]} は行単位の簡易解析です。説明はすべて推測扱いで、定義・参照の解決は行いません。`);
+    const r = analyzeSimple(lang, lines);
+    const ov = emptyOverview();
+    ov.structure = r.structure;
+    return { ...base, lines: r.lines, overview: ov, defs: r.structure, stats: stats(r.lines) };
+  }
+
+  const specId = lang === 'typescript' ? 'javascript' : lang;
+  if (lang === 'typescript') warnings.push('TypeScript は JavaScript の文法で近似解析しています。型注釈などは構文エラーの範囲として表示され、説明が欠けたり推測になったりします。');
+  if (!getParser) throw new InputError('構文解析器が利用できません');
+  const parser = await getParser(specId);
+  const tree = parser.parse(norm);
+  if (!tree) throw new InputError('構文解析に失敗しました');
+  let eng;
+  try {
+    eng = new Engine(TREE[specId], norm, tree.rootNode, lines.length).run();
+  } finally {
+    // 行データを作ってから解放するため、ここでは解放しない
+  }
+  const outLines = eng.finishLines(lines);
+  if (tree.delete) tree.delete();
+  if (eng.errors.length) warnings.push(`構文エラーが ${eng.errors.length} 箇所あります（最初は L${eng.errors[0].line}）。解析できた部分だけ説明し、近くの説明は推測扱いにしています。`);
+
+  const callMap = new Map();
+  for (const c of eng.calls) {
+    const k = `${c.from}→${c.to}`;
+    if (!callMap.has(k)) callMap.set(k, { from: c.from, to: c.to, defLine: c.defLine, lines: [] });
+    if (callMap.get(k).lines.length < 10) callMap.get(k).lines.push(c.line);
+  }
+  const unresMap = new Map();
+  for (const u of eng.unresolved) {
+    if (!unresMap.has(u.name)) unresMap.set(u.name, { name: u.name, reason: u.reason, lines: [] });
+    if (unresMap.get(u.name).lines.length < 10) unresMap.get(u.name).lines.push(u.line);
+  }
+  const overview = {
+    structure: eng.defs.slice().sort((a, b) => a.line - b.line),
+    order: eng.order,
+    calls: Array.from(callMap.values()).slice(0, 400),
+    unresolved: Array.from(unresMap.values()).slice(0, 300),
+    imports: eng.imports.slice(0, 300),
+    counts: eng.counts,
+  };
+  return { ...base, lines: outLines, overview, defs: overview.structure, decls: eng.declLog, errors: eng.errors, stats: stats(outLines) };
+}
+<<<END FILE>>>
+<<<FILE src/worker.js>>>
+// 解析用 Web Worker。構文解析・ZIP 展開・索引・検索をメインスレッドから隔離する。
+// 入力コードは実行しない。通信は自分自身の同梱資産（WASM）の取得だけ。
+import * as TS from './vendor/web-tree-sitter.js';
+import { Inflate } from './vendor/fflate.js';
+import { analyzeText } from './core/analyze.js';
+import { readZip, isZip } from './core/zip.js';
+import { createProject, indexProject, listFiles, crossLinks, searchProject } from './core/project.js';
+import { LIMITS } from './core/limits.js';
+
+const Parser = TS.Parser || TS.default;
+const Language = TS.Language || (Parser && Parser.Language);
+let ready = null;
+const parsers = new Map();
+let project = null;
+let current = null; // { path, text, inProject }
+
+async function getParser(lang) {
+  if (!Parser || !Language) throw new Error('構文解析ランタイムを読み込めませんでした');
+  if (!ready) ready = Parser.init({ locateFile: (f) => new URL('./vendor/' + f, import.meta.url).href });
+  await ready;
+  if (!parsers.has(lang)) {
+    const res = await fetch(new URL(`./vendor/tree-sitter-${lang}.wasm`, import.meta.url));
+    if (!res.ok) throw new Error(`文法データ（${lang}）を取得できませんでした`);
+    const L = await Language.load(new Uint8Array(await res.arrayBuffer()));
+    const p = new Parser();
+    p.setLanguage(L);
+    parsers.set(lang, p);
+  }
+  return parsers.get(lang);
+}
+
+// ZIP 内のテキスト（パス → 本文）。HTML から参照される CSS/JS の照合にだけ使う。
+function projectTexts() {
+  if (!project || !current || !current.inProject) return null;
+  const m = new Map();
+  for (const [p, f] of project.files) m.set(p, f.text);
+  return m;
+}
+
+async function analyzeCurrent(lang) {
+  const result = await analyzeText({ path: current.path, text: current.text, langOverride: lang || '', getParser, projectFiles: projectTexts() });
+  if (project && current.inProject) result.links = crossLinks(project, current.path, result);
+  return result;
+}
+
+const progress = (text) => self.postMessage({ progress: text });
+
+const handlers = {
+  async analyze(m) {
+    current = { path: m.path || '', text: String(m.text), inProject: false };
+    return { kind: 'file', result: await analyzeCurrent(m.lang) };
+  },
+  async relang(m) {
+    if (!current) throw new Error('解析対象がありません');
+    return { kind: 'file', result: await analyzeCurrent(m.lang) };
+  },
+  async loadFile(m) {
+    const bytes = new Uint8Array(m.buffer);
+    const name = String(m.name || '');
+    if (/\.zip$/i.test(name) || isZip(bytes)) {
+      progress('ZIP を検査・展開中…');
+      const z = readZip(bytes, { Inflate, deadline: Date.now() + LIMITS.zipTimeoutMs, onProgress: (i, n) => progress(`ZIP を展開中… ${i}/${n}`) });
+      if (!z.files.length) throw new Error(`ZIP 内に読み込めるテキストファイルがありません（スキップ ${z.skipped.length} 件）`);
+      project = createProject(z.files);
+      await indexProject(project, (path, text) => analyzeText({ path, text, getParser }), (n, path) => { if (n % 5 === 1) progress(`索引を作成中… ${n} 件目: ${path.slice(-40)}`); });
+      const files = listFiles(project);
+      // HTML があればページの入口として最初に開く（index.html を優先）。なければ従来どおり。
+      const htmls = files.filter((f) => f.lang === 'html');
+      const first = htmls.find((f) => /(^|\/)index\.html?$/i.test(f.path)) || htmls[0] || files.find((f) => f.indexed) || files[0];
+      current = { path: first.path, text: project.files.get(first.path).text, inProject: true };
+      return { kind: 'zip', files, skipped: z.skipped.slice(0, 300), skippedCount: z.skipped.length, notIndexed: project.notIndexed.length, result: await analyzeCurrent('') };
+    }
+    if (bytes.length > LIMITS.zipMaxFileBytes) throw new Error(`ファイルが大きすぎます（上限 ${Math.floor(LIMITS.zipMaxFileBytes / 1024)}KB）`);
+    if (bytes.indexOf(0) !== -1) throw new Error('バイナリファイルのようです（テキストとして読めません）');
+    project = null;
+    current = { path: name, text: new TextDecoder('utf-8', { fatal: false }).decode(bytes), inProject: false };
+    return { kind: 'file', result: await analyzeCurrent(m.lang) };
+  },
+  async openFile(m) {
+    if (!project || !project.files.has(m.path)) throw new Error('そのファイルはプロジェクト内にありません');
+    current = { path: m.path, text: project.files.get(m.path).text, inProject: true };
+    return { kind: 'file', result: await analyzeCurrent(m.lang) };
+  },
+  async search(m) {
+    if (!project) return { defs: [], refs: [], truncated: false };
+    return searchProject(project, m.query);
+  },
+  async clear() {
+    project = null; current = null;
+    return { cleared: true };
+  },
+};
+
+self.onmessage = async (ev) => {
+  const m = ev.data || {};
+  const h = handlers[m.cmd];
+  if (!h) { self.postMessage({ id: m.id, ok: false, error: '不明な要求です' }); return; }
+  try {
+    const result = await h(m);
+    self.postMessage({ id: m.id, ok: true, result });
+  } catch (err) 

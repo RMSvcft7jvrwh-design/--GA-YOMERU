@@ -1,0 +1,72 @@
+{
+  "service_worker": true,
+  "menu_rows": [
+    "1\n<header><nav aria-label=\"ページ内メニュー\">\n確ページやまとまりの先頭部分（ヘッダー）を作ります。ロゴやメニューを置くことが多い場所です。 ／ ページ内を移動するためのメニューを作ります。読み上げソフト向けの名前は「ページ内メニュー」です。",
+    "2\n<a href=\"#how\">体験の流れ</a>\n確「体験の流れ」というリンクを作り、IDがhowの場所を移動先に指定します。（移動先は L5）",
+    "3\n</nav></header>\n確ページ内メニューの終わりです。（L1 から） ／ ヘッダーの終わりです。（L1 から）",
+    "4\n<main>\n確このページの中心となる内容（メインコンテンツ）の領域を作ります。",
+    "5\n<section id=\"how\"><h2>体験の流れ</h2></section>\n確ひとまとまりの話題を表すセクション（章・節）を作ります。ID（ページ内で一つだけにする決まりの名前）は「how」です。L2 のリンクがこの ID を移動先に指定しています。【推測】ID 「how」から、「利用方法・流れ」の役割と推測します。 ／ 「体験の流れ」という見出し（h2。6 段階のうち上から 2 番目の階層。文字の大きさなどの見た目は CSS で決まります）を作ります。",
+    "6\n</main>\n確メインコンテンツの終わりです。（L4 から）"
+  ],
+  "detail": "<a href=\"#how\">体験の流れ</a>\n\n確「体験の流れ」というリンクを作り、IDがhowの場所を移動先に指定します。（移動先は L5）\n\n確度: 確定（構文・仕様、または解決済みの定義・参照・辞書に根拠あり）\n\n確定・推測の内訳\n確「体験の流れ」というリンクを作り、IDがhowの場所を移動先に指定します。（移動先は L5）\n関連する場所\n移動先 id=\"how\" L5\n根拠\nHTML 構造解析（開始タグと終了タグの対応付け・HTML 仕様上の要素と属性の意味・ファイル内の参照関係）に基づく",
+  "detail_buttons": [
+    "移動先 id=\"how\" L5"
+  ],
+  "detail_jump": true,
+  "overview": "HTML を上から読んで組み立てた構造です。スクリプトを動かした結果や、CSS による見た目の変化は含みません（どちらも実行・読み込みをしていません）。\n\n集計\n\n言語 HTML（構造解析）／全 6 行／説明対象 4 行（確定 4・推測 0・不明 0）／空行 0・コメント 0\n\n要素 6・リンク 1・画像 0・フォーム 0・見出し 1\n\nページの構成（上から順）（4）\n確ヘッダー L1\n確ページ内メニュー L1\n確メインコンテンツ L4\n推「体験の流れ」のセクション L5\n参照関係・構造の確認（指摘）（0）\n\nリンク先・ラベル・ID・閉じタグに問題は見つかりませんでした。\n\n読み込むファイル・埋め込み（0）\n\n外部の CSS・JavaScript・埋め込みページの指定はありません。\n\nID の一覧（リンクやラベルの結び付け先）（1）\n#how L5\nHTML 構造ツリー（6）\n<header> ― ヘッダー L1\n　<nav> ― メニュー L1\n　　<a> ― リンク L2\n<main> ― メインコンテンツ L4\n　<section> #how ― セクション L5\n　　<h2> ― 見出し L5",
+  "overview_buttons": [
+    "ヘッダー  L1",
+    "ページ内メニュー  L1",
+    "メインコンテンツ  L4",
+    "「体験の流れ」のセクション  L5",
+    "#how  L5",
+    "<header> ― ヘッダー  L1",
+    "　<nav> ― メニュー  L1",
+    "　　<a> ― リンク  L2",
+    "<main> ― メインコンテンツ  L4",
+    "　<section> #how ― セクション  L5",
+    "　　<h2> ― 見出し  L5"
+  ],
+  "overview_jump": true,
+  "zip_title": "index.html",
+  "zip_overview": "HTML を上から読んで組み立てた構造です。スクリプトを動かした結果や、CSS による見た目の変化は含みません（どちらも実行・読み込みをしていません）。\n\n集計\n\n言語 HTML（構造解析）／全 4 行／説明対象 4 行（確定 4・推測 0・不明 0）／空行 0・コメント 0\n\n要素 4・リンク 0・画像 0・フォーム 0・見出し 0\n\nページの構成（上から順）（1）\n確ボタン「押す」 L3\n参照関係・構造の確認（指摘）（1）\n確L4 が参照するCSS「missing.css」が、読み込んだ ZIP の中に見つかりません。 L4\n読み込むファイル・埋め込み（3）\nCSSL1 assets/a.css（ZIP 内にあります） 開く\nJavaScriptL2 assets/a.js（ZIP 内にあります） 開く\nCSSL4 missing.css（読み込んだ ZIP の中に見つかりません）\nID の一覧（リンクやラベルの結び付け先）（1）\n#go L3\nHTML 構造ツリー（4）\n<link> ― 外部ファイルとの関連付け L1\n<script> ― スクリプト L2\n<button> #go .action ― ボタン L3\n<link> ― 外部ファイルとの関連付け L4",
+  "zip_buttons": [
+    "ボタン「押す」  L3",
+    "L4",
+    "L1",
+    "開く",
+    "L2",
+    "開く",
+    "L4",
+    "#go  L3",
+    "<link> ― 外部ファイルとの関連付け  L1",
+    "<script> ― スクリプト  L2",
+    "<button> #go .action ― ボタン  L3",
+    "<link> ― 外部ファイルとの関連付け  L4"
+  ],
+  "zip_crossfile": "assets/a.css",
+  "hostile": [
+    "1\n<script>window.__fableX=1; fetch(\"https://example.invalid/ping\");</script>\n確ここに JavaScript を直接書いています（このアプリは実行しません）。",
+    "2\n<img src=\"https://example.invalid/asset\" onerror=\"window.__fableX=2\">\n確画像 外部サイト（example.invalid）にあるファイル を表示します。代わりの説明（alt）がありません。「エラー」のときに実行する JavaScript が直接書かれています（このアプリは実行しません）。",
+    "3\n<iframe src=\"https://example.invalid/iframe\"></iframe>\n確別のページ（外部サイト（example.invalid））を、このページの中に埋め込んで表示する枠を作ります（このアプリは埋め込み先を読み込みません）。",
+    "4\n<a href=\"javascript:alert(1)\">危険</a>\n確「危険」というリンクを作り、JavaScript の実行（このアプリは実行しません）を移動先に指定します。"
+  ],
+  "hostile_no_execution": true,
+  "hostile_no_dom": true,
+  "offline_rows": [
+    "1\n<details>\n確クリックすると中身を開いたり閉じたりできる、折りたたみ式の領域を作ります。",
+    "2\n<summary>質問</summary>\n確「質問」という折りたたみの見出しを作ります。ここをクリックすると、続きの内容が開いたり閉じたりします。",
+    "3\n</details>\n確「質問」の折りたたみの終わりです。（L1 から）"
+  ],
+  "width": {
+    "viewport": 390,
+    "body": 390
+  },
+  "storage": {
+    "local": 0,
+    "session": 0,
+    "indexed": 0
+  },
+  "external_requests": [],
+  "page_errors": []
+}

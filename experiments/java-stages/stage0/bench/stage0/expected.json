@@ -1,0 +1,33 @@
+{
+  "InheritedArity.java": [
+    { "id": "inherited-arity", "kind": "false_definite", "anchor": "save(\"x\", \"y\");", "forbidDefAnchors": ["void save(String a) { }"], "note": "2-arg call resolves to Base.save, not Child.save(String)" },
+    { "id": "own-arity", "kind": "true_fact", "anchor": "save(\"only\");", "expectDefAnchor": "void save(String a) { }" }
+  ],
+  "OverloadedReceiver.java": [
+    { "id": "user-clear-not-collection", "kind": "false_definite", "anchor": "other.clear(\"k\");", "forbid": "すべて削除", "note": "Registry.clear(String) is user-defined, not Collection.clear" },
+    { "id": "list-clear", "kind": "true_fact", "anchor": "names.clear();", "expect": "すべて削除", "expectConf": "confirmed" },
+    { "id": "overload-arity", "kind": "false_definite", "anchor": "add(\"pen\", 2);", "forbidDefAnchors": ["void add(int id) { }"], "note": "must resolve to add(String,int), not add(int)" }
+  ],
+  "MainInt.java": [
+    { "id": "main-int-not-entry", "kind": "false_definite", "anchor": "static void main(int code)", "forbid": "エントリ|開始点|起点|最初に実行|プログラムの開始", "orderProbe": true, "note": "main(int) is not a JVM entry point" },
+    { "id": "println", "kind": "true_fact", "anchor": "System.out.println(code);", "expect": "標準出力" }
+  ],
+  "RecordAccessor.java": [
+    { "id": "record-accessor-foreign-x", "kind": "false_definite", "anchor": "int a = p.x();", "forbidDefAnchors": ["int x() { return 9; }"], "note": "p.x() is the Point record accessor, not Use.x" },
+    { "id": "record-no-size", "kind": "false_definite", "anchor": "return a + p.size();", "forbidDefAnchors": ["int size() { return 0; }"], "notConfirmed": true, "note": "Point has no size(); must not link to Use.size nor be confirmed" },
+    { "id": "record-implicit-accessor", "kind": "false_definite", "anchor": "return x() + y();", "forbidDefAnchors": ["int x() { return 9; }"], "note": "implicit accessors of Point" }
+  ],
+  "StreamChain.java": [
+    { "id": "stream-chain-not-own-methods", "kind": "false_definite", "anchor": "int n = names.stream()", "forbidDefAnchors": ["Report filter(String s)", "int size() { return 0; }"], "note": "Stream.filter / List.size, not Report's methods" },
+    { "id": "lambda-own-size", "kind": "true_fact", "anchor": "names.forEach(s -> size());", "expectDefAnchor": "int size() { return 0; }" }
+  ],
+  "LongInitializer.java": [
+    { "id": "long-init-unknown-type", "kind": "false_definite", "anchor": "String summary = loader.fetch", "notConfirmed": true, "note": "Loader is undeclared; fetch() semantics unknown, so the line cannot be confirmed" }
+  ],
+  "UnknownExplicitType.java": [
+    { "id": "unknown-queue-clear", "kind": "false_definite", "anchor": "queue.clear();", "notConfirmed": true, "forbid": "すべて削除", "note": "Queue is not imported; may be a user type" },
+    { "id": "unknown-custom-add", "kind": "false_definite", "anchor": "c.add(\"x\");", "notConfirmed": true, "forbid": "末尾に|追加する" },
+    { "id": "unknown-widget-size", "kind": "false_definite", "anchor": "w.size();", "notConfirmed": true, "forbid": "要素数", "forbidDefAnchors": [] },
+    { "id": "own-make", "kind": "true_fact", "anchor": "Widget w = make();", "expectDefAnchor": "Widget make() { return null; }" }
+  ]
+}

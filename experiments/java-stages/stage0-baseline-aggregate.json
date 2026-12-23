@@ -1,0 +1,207 @@
+{
+  "schema": "stage0-bench/2",
+  "label": "v8",
+  "aggregate": {
+    "cases": 7,
+    "lineMappingFailures": 0,
+    "lineMismatched": 0,
+    "linesMissingSub": 0,
+    "confidence": {
+      "confirmed": 19,
+      "guess": 11,
+      "unknown": 17,
+      "none": 17
+    },
+    "factsTotal": 17,
+    "falseDefiniteTotal": 12,
+    "violations": 1,
+    "incorrectConfirmed": 1,
+    "incorrectNonConfirmed": 0,
+    "trueFactsTotal": 5,
+    "trueFactsMissed": 2,
+    "warnings": {
+      "fileCount": 10,
+      "linesWithWarnClause": 1,
+      "repeatedInLine": 0,
+      "maxLinesSharingClause": 1
+    },
+    "phrases": {
+      "criterion": "exact non-overlapping substring occurrences in line.sub, over every non-blank source line (same line set as confidence/headline); all = labelled + unlabelled; labelled = conf is confirmed/guess/unknown; ev entries not counted; file-level warnings counted separately as inFileWarnings",
+      "byPhrase": {
+        "typeUnresolved": {
+          "text": "型が未解決",
+          "all": {
+            "total": 6,
+            "lines": 1,
+            "linesWithRepeat": 1,
+            "repeatsBeyondFirst": 5
+          },
+          "labelled": {
+            "total": 6,
+            "lines": 1,
+            "linesWithRepeat": 1,
+            "repeatsBeyondFirst": 5
+          },
+          "unlabelled": {
+            "total": 0,
+            "lines": 0,
+            "linesWithRepeat": 0,
+            "repeatsBeyondFirst": 0
+          },
+          "inFileWarnings": 0
+        },
+        "cli1": {
+          "text": "型が未解決または辞書未収録のため具体的な動作は不明",
+          "all": {
+            "total": 6,
+            "lines": 1,
+            "linesWithRepeat": 1,
+            "repeatsBeyondFirst": 5
+          },
+          "labelled": {
+            "total": 6,
+            "lines": 1,
+            "linesWithRepeat": 1,
+            "repeatsBeyondFirst": 5
+          },
+          "unlabelled": {
+            "total": 0,
+            "lines": 0,
+            "linesWithRepeat": 0,
+            "repeatsBeyondFirst": 0
+          },
+          "inFileWarnings": 0
+        }
+      },
+      "combined": {
+        "all": {
+          "total": 6,
+          "lines": 1,
+          "linesWithRepeat": 1,
+          "repeatsBeyondFirst": 5
+        },
+        "labelled": {
+          "total": 6,
+          "lines": 1,
+          "linesWithRepeat": 1,
+          "repeatsBeyondFirst": 5
+        },
+        "unlabelled": {
+          "total": 0,
+          "lines": 0,
+          "linesWithRepeat": 0,
+          "repeatsBeyondFirst": 0
+        },
+        "inFileWarnings": 0
+      }
+    },
+    "headline": {
+      "count": 64,
+      "median": 18,
+      "p90": 51,
+      "p95": 65,
+      "max": 379
+    }
+  },
+  "local": {
+    "sha256": "1484b3a61031049742a4b752e7f1e9a9094f109653109598c3f83386ffb7642f",
+    "lineMapping": {
+      "expected": 300,
+      "actual": 300,
+      "mismatched": 0,
+      "missingSub": 0,
+      "ok": true
+    },
+    "confidence": {
+      "confirmed": 83,
+      "guess": 0,
+      "unknown": 35,
+      "none": 113
+    },
+    "headline": {
+      "count": 231,
+      "median": 20,
+      "p90": 122,
+      "p95": 182,
+      "max": 532
+    },
+    "warnings": {
+      "fileCount": 0,
+      "fileDuplicates": 0,
+      "linesWithWarnClause": 33,
+      "repeatedInLine": 0,
+      "maxLinesSharingClause": 1
+    },
+    "phrases": {
+      "criterion": "exact non-overlapping substring occurrences in line.sub, over every non-blank source line (same line set as confidence/headline); all = labelled + unlabelled; labelled = conf is confirmed/guess/unknown; ev entries not counted; file-level warnings counted separately as inFileWarnings",
+      "byPhrase": {
+        "typeUnresolved": {
+          "text": "型が未解決",
+          "all": {
+            "total": 53,
+            "lines": 31,
+            "linesWithRepeat": 13,
+            "repeatsBeyondFirst": 22
+          },
+          "labelled": {
+            "total": 53,
+            "lines": 31,
+            "linesWithRepeat": 13,
+            "repeatsBeyondFirst": 22
+          },
+          "unlabelled": {
+            "total": 0,
+            "lines": 0,
+            "linesWithRepeat": 0,
+            "repeatsBeyondFirst": 0
+          },
+          "inFileWarnings": 0
+        },
+        "cli1": {
+          "text": "型が未解決または辞書未収録のため具体的な動作は不明",
+          "all": {
+            "total": 41,
+            "lines": 25,
+            "linesWithRepeat": 7,
+            "repeatsBeyondFirst": 16
+          },
+          "labelled": {
+            "total": 41,
+            "lines": 25,
+            "linesWithRepeat": 7,
+            "repeatsBeyondFirst": 16
+          },
+          "unlabelled": {
+            "total": 0,
+            "lines": 0,
+            "linesWithRepeat": 0,
+            "repeatsBeyondFirst": 0
+          },
+          "inFileWarnings": 0
+        }
+      },
+      "combined": {
+        "all": {
+          "total": 53,
+          "lines": 31,
+          "linesWithRepeat": 13,
+          "repeatsBeyondFirst": 22
+        },
+        "labelled": {
+          "total": 53,
+          "lines": 31,
+          "linesWithRepeat": 13,
+          "repeatsBeyondFirst": 22
+        },
+        "unlabelled": {
+          "total": 0,
+          "lines": 0,
+          "linesWithRepeat": 0,
+          "repeatsBeyondFirst": 0
+        },
+        "inFileWarnings": 0
+      }
+    },
+    "syntaxErrors": 0
+  }
+}

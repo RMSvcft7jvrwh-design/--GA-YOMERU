@@ -1,0 +1,334 @@
+lice(k + 1, e2); j = e2; broken = true; }
+        else { value = text.slice(k + 1, e); j = e + 1; }
+      } else { let e = k; while (e < n && !/[\s>]/.test(text[e])) e++; value = text.slice(k, e); j = e; }
+    }
+    if (name && name[0] !== '=' && attrs.length < 200) attrs.push({ name, value, s: as });
+  }
+  return { tag, attrs, selfClose, broken, e: j };
+}
+
+// ---- 構造解析: 位置つきの木とイベント列を作る ----
+export function parseHtml(text) {
+  const starts = [0];
+  for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) starts.push(p + 1);
+  const lineOf = (off) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= off) lo = m; else hi = m - 1; } return lo + 1; };
+  const root = { tag: '#root', attrs: new Map(), attrList: [], children: [], parent: null, line: 0, depth: -1 };
+  const stack = [root], els = [], events = [], unclosed = [];
+  const n = text.length;
+  let i = 0, rawEl = null;
+  const top = () => stack[stack.length - 1];
+  // 今の位置が SVG / MathML の中か。foreignObject の中は HTML に戻る。
+  const inForeign = () => {
+    for (let k = stack.length - 1; k > 0; k--) {
+      const t = stack[k];
+      if (t.tag === 'svg' || t.tag === 'math') return true;
+      if (t.tag === 'foreignobject' && t.foreign) return false;
+    }
+    return false;
+  };
+  const pop = (how, line) => {
+    const el = stack.pop();
+    el.closed = how;
+    if (how === 'unclosed') { el.closedAt = line || null; unclosed.push(el); }
+    return el;
+  };
+  const autoClose = (...tags) => {
+    if (top().tag === 'p' && top().parent && tags.includes(top().parent.tag)) pop('implied');
+    if (tags.includes(top().tag)) pop('implied');
+  };
+  const implied = (tag) => {
+    if (P_CLOSERS.has(tag) && top().tag === 'p') pop('implied');
+    if (tag === 'li') autoClose('li');
+    else if (tag === 'dt' || tag === 'dd') autoClose('dt', 'dd');
+    else if (tag === 'option') autoClose('option');
+    else if (tag === 'optgroup') { autoClose('option'); autoClose('optgroup'); }
+    else if (tag === 'td' || tag === 'th') autoClose('td', 'th');
+    else if (tag === 'tr') { autoClose('td', 'th'); autoClose('tr'); }
+    else if (tag === 'tbody' || tag === 'thead' || tag === 'tfoot') { autoClose('td', 'th'); autoClose('tr'); autoClose('tbody', 'thead', 'tfoot'); }
+    else if (tag === 'body') autoClose('head');
+  };
+  const addText = (s, e, kind) => {
+    const raw = text.slice(s, e);
+    if (!raw.trim()) return;
+    const parent = top();
+    if (kind === 'raw') { parent.rawText = raw.slice(0, 400000); parent.rawLine = lineOf(s); } else parent.children.push({ text: decode(raw) });
+    let line = lineOf(s);
+    for (const seg of raw.split('\n')) { if (seg.trim()) events.push({ type: kind, line, text: decode(seg.trim()), parent }); line++; }
+  };
+  const closeTag = (tag, line) => {
+    let k = stack.length - 1;
+    while (k > 0 && stack[k].tag !== tag) k--;
+    if (k === 0) { events.push({ type: 'stray', line, tag }); return; }
+    while (stack.length - 1 > k) pop(OPTIONAL_END.has(top().tag) ? 'implied' : 'unclosed', line);
+    const el = pop('tag');
+    el.endLine = line;
+    events.push({ type: 'close', el, line });
+  };
+
+  while (i < n) {
+    if (rawEl) {
+      const re = new RegExp('</' + rawEl.tag + '(?![a-z0-9-])', 'gi');
+      re.lastIndex = i;
+      const m = re.exec(text);
+      const end = m ? m.index : n;
+      addText(i, end, rawEl.tag === 'script' || rawEl.tag === 'style' ? 'raw' : 'text');
+      i = end; rawEl = null;
+      continue;
+    }
+    if (text[i] !== '<') { let e = text.indexOf('<', i); if (e < 0) e = n; addText(i, e, 'text'); i = e; continue; }
+    if (text.startsWith('<!--', i)) {
+      const c = text.indexOf('-->', i + 4);
+      const e = c < 0 ? n : c + 3;
+      events.push({ type: 'comment', line: lineOf(i), endLine: lineOf(Math.max(i, e - 1)) });
+      i = e;
+      continue;
+    }
+    const c = text[i + 1] || '';
+    if (c === '!' || c === '?') {
+      const g = text.indexOf('>', i);
+      const e = g < 0 ? n : g + 1;
+      const body = text.slice(i, Math.min(e, i + 200));
+      if (/^<!doctype/i.test(body)) events.push({ type: 'doctype', line: lineOf(i), text: body });
+      else events.push({ type: 'comment', line: lineOf(i), endLine: lineOf(Math.max(i, e - 1)) });
+      i = e;
+      continue;
+    }
+    if (c === '/' && /[a-z]/i.test(text[i + 2] || '')) {
+      const gt = text.indexOf('>', i), lt = text.indexOf('<', i + 1);
+      const e = gt >= 0 && (lt < 0 || gt < lt) ? gt + 1 : lt < 0 ? n : lt;
+      const tag = (/^[^\s/>]+/.exec(text.slice(i + 2, Math.min(e, i + 80))) || [''])[0].toLowerCase();
+      closeTag(tag, lineOf(i));
+      i = e;
+      continue;
+    }
+    if (!/[a-z]/i.test(c)) { let e = text.indexOf('<', i + 1); if (e < 0) e = n; addText(i, e, 'text'); i = e; continue; }
+    const tk = readTag(text, i);
+    const tag = tk.tag, line = lineOf(i);
+    const fg = inForeign();
+    if (!fg) implied(tag);
+    const isForeign = fg || tag === 'svg' || tag === 'math';
+    const par = top();
+    const el = { tag, attrs: new Map(), attrList: [], children: [], parent: par, depth: stack.length - 1, line, tagEndLine: lineOf(Math.max(i, tk.e - 1)), endLine: null, closed: null, foreign: isForeign, broken: tk.broken, inTpl: par.tag === 'template' || !!par.inTpl };
+    for (const a of tk.attrs) {
+      if (el.attrs.has(a.name)) continue;
+      el.attrs.set(a.name, decode(a.value));
+      el.attrList.push({ name: a.name, line: lineOf(a.s) });
+    }
+    par.children.push(el);
+    els.push(el);
+    events.push({ type: 'open', el, line });
+    i = tk.e;
+    if ((VOID.has(tag) && !isForeign) || (tk.selfClose && isForeign) || stack.length > MAX_DEPTH) {
+      el.closed = 'void';
+      el.endLine = el.tagEndLine;
+    } else {
+      stack.push(el);
+      // SVG / MathML の中の title・textarea は生テキストではない。script・style は安全側で読み飛ばす。
+      if (RAWTEXT.has(tag) && (!isForeign || tag === 'script' || tag === 'style')) rawEl = el;
+    }
+  }
+  while (stack.length > 1) pop(OPTIONAL_END.has(top().tag) ? 'implied' : 'unclosed', null);
+  return { root, els, events, unclosed };
+}
+
+// ---- 木の補助 ----
+function find(el, pred, limit = 100000) {
+  const st = el.children.slice().reverse();
+  let seen = 0;
+  while (st.length && seen < limit) {
+    const c = st.pop();
+    if (c.tag === undefined) continue;
+    seen++;
+    if (pred(c)) return c;
+    for (let k = c.children.length - 1; k >= 0; k--) st.push(c.children[k]);
+  }
+  return null;
+}
+function findAll(el, pred, cap = 2000) {
+  const out = [], st = el.children.slice().reverse();
+  while (st.length && out.length < cap) {
+    const c = st.pop();
+    if (c.tag === undefined) continue;
+    if (pred(c)) out.push(c);
+    for (let k = c.children.length - 1; k >= 0; k--) st.push(c.children[k]);
+  }
+  return out;
+}
+function textOf(el) {
+  let s = '';
+  const st = el.children.slice().reverse();
+  while (st.length && s.length < 160) {
+    const c = st.pop();
+    if (c.text !== undefined) s += c.text + ' ';
+    else if (c.tag !== 'script' && c.tag !== 'style') for (let k = c.children.length - 1; k >= 0; k--) st.push(c.children[k]);
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+const hasAncestor = (el, tag) => { for (let p = el.parent; p; p = p.parent) if (p.tag === tag) return true; return false; };
+const classes = (el) => (el.attrs.get('class') || '').split(/\s+/).filter(Boolean);
+const directText = (el) => el.children.some((c) => c.text !== undefined && c.text.trim());
+
+function urlInfo(v) {
+  const s = String(v || '').trim();
+  if (!s) return { kind: 'empty' };
+  if (s[0] === '#') { let id = s.slice(1); try { id = decodeURIComponent(id); } catch { /* そのまま使う */ } return { kind: 'hash', id }; }
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(s);
+  const scheme = m ? m[1].toLowerCase() : '';
+  if (s.startsWith('//') || scheme === 'http' || scheme === 'https') return { kind: 'external', host: clip(s.replace(/^[a-z0-9+.-]*:?\/\//i, '').split(/[/?#]/)[0], 40) };
+  if (scheme === 'mailto') return { kind: 'mail', to: clip(s.slice(7).split('?')[0], 40) };
+  if (scheme === 'tel') return { kind: 'tel', to: clip(s.slice(4), 24) };
+  if (scheme === 'javascript') return { kind: 'js' };
+  if (scheme === 'data') return { kind: 'data' };
+  if (scheme) return { kind: 'other', scheme };
+  return { kind: 'relative', path: s.split(/[?#]/)[0] };
+}
+// ZIP 内の相対参照を解決する。undefined=照合できない（ZIP なし・対象外の種類・<base> あり）、null=見つからない。
+function resolveRel(A, ref) {
+  if (!A.files || A.base) return undefined;
+  let p = String(ref).split(/[?#]/)[0];
+  if (!/\.(css|js|mjs|html?|json)$/i.test(p)) return undefined;
+  try { p = decodeURIComponent(p); } catch { /* そのまま使う */ }
+  const base = p.startsWith('/') ? [] : String(A.path || '').split('/').slice(0, -1);
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') { if (!base.length) return null; base.pop(); } else base.push(seg);
+  }
+  const out = base.join('/');
+  return A.files.has(out) ? out : null;
+}
+
+function roleGuess(el) {
+  const tryName = (name, from) => {
+    const out = [];
+    for (const w of splitIdentifier(name)) { const m = ROLE_WORDS[w]; if (m && !out.includes(m)) out.push(m); }
+    return out.length ? { text: out.slice(0, 3).join(''), from: `${from}「${clip(name, 30)}」` } : null;
+  };
+  const id = el.attrs.get('id');
+  let g = id ? tryName(id, 'ID ') : null;
+  if (!g) for (const c of classes(el).slice(0, 4)) { g = tryName(c, 'クラス名 '); if (g) break; }
+  return g;
+}
+// 中のリンクがすべて「#…」形式か。<base> があると実際の宛先がページ内とは限らないので false。
+function navInPage(el, A) {
+  if (A && A.base) return false;
+  const links = findAll(el, (x) => x.tag === 'a' && x.attrs.has('href'), 200);
+  return links.length > 0 && links.every((x) => (x.attrs.get('href') || '').trim()[0] === '#');
+}
+// 要素の役割名。終了タグの字幕とページ構成の要約に使う。
+function roleOf(el, A) {
+  const C = (text) => ({ text, conf: 'confirmed', why: 'HTML の要素の意味' });
+  const tag = el.tag, known = !!TAGS[tag], noun = known ? TAGS[tag][0] : `<${tag}> 要素`;
+  const aria = (el.attrs.get('aria-label') || '').trim();
+  if (aria) return { text: clip(aria, 30), conf: 'confirmed', why: 'aria-label 属性の値' };
+  if (tag === 'nav') return C((hasAncestor(el, 'header') ? 'ヘッダー内の' : hasAncestor(el, 'footer') ? 'フッター内の' : '') + (navInPage(el, A) ? 'ページ内メニュー' : 'メニュー'));
+  if (CAPTIONED[tag]) {
+    const c = el.children.find((x) => x.tag === CAPTIONED[tag]);
+    const t = c ? textOf(c) : '';
+    if (t) return { text: `「${clip(t, 24)}」の${noun}`, conf: 'confirmed', why: `中の <${CAPTIONED[tag]}> の文章` };
+  }
+  if (HEADED.has(tag)) {
+    const h = find(el, (x) => /^h[1-6]$/.test(x.tag), 80);
+    const t = h ? textOf(h) : '';
+    if (t) return { text: `「${clip(t, 24)}」の${noun}`, conf: 'guess', why: `中にある見出し（L${h.line}）の文章から` };
+  }
+  if (GUESSABLE.has(tag)) {
+    const g = roleGuess(el);
+    if (g) return { text: tag === 'form' && !g.text.includes('フォーム') ? g.text + 'フォーム' : g.text, conf: 'guess', why: `${g.from}から` };
+  }
+  if (tag === 'div' || tag === 'span' || !known) return { text: `L${el.line} から始まった${noun}`, conf: 'confirmed', why: '開始タグと終了タグの対応', plain: true };
+  return C(noun);
+}
+// id の参照先（文書内で最初の要素）。template の中からの参照は、template 内の同じ id を先に見る。
+const idTarget = (A, el, id) => { const l = (el.inTpl && A.tplById.get(id)) || A.byId.get(id); return l ? l[0] : null; };
+// form 属性の参照先。form 要素を指すときだけフォームに属する。
+function formRef(A, el, v) {
+  const c = idTarget(A, el, v), q = `「${clip(v, 24)}」`;
+  if (c && c.tag === 'form') return { form: c, text: `form 属性により、id${q}のフォーム（L${c.line}）に属します。` };
+  if (c) return { form: null, text: `form 属性が指す id${q}の要素（L${c.line} の <${clip(c.tag, 16)}>）は form 要素ではないため、どのフォームにも属しません。` };
+  return { form: null, text: `form 属性が指す id${q}の要素がこのファイル内に見つからないため、どのフォームにも属しません。` };
+}
+const formOf = (el, A) => {
+  if (el.attrs.has('form')) return formRef(A, el, el.attrs.get('form')).form;
+  for (let p = el.parent; p; p = p.parent) if (p.tag === 'form') return p;
+  return null;
+};
+// button の type は、reset / button 以外（無指定・無効な値を含む）なら送信ボタン。
+const isSubmit = (el) => {
+  const ty = (el.attrs.get('type') || '').toLowerCase();
+  return (el.tag === 'button' && ty !== 'reset' && ty !== 'button') || (el.tag === 'input' && (ty === 'submit' || ty === 'image'));
+};
+const isLabelable = (el) => LABELABLE.has(el.tag) && !(el.tag === 'input' && (el.attrs.get('type') || '').toLowerCase() === 'hidden');
+// 無効の原因になっている要素（自身、または disabled の fieldset）。無効でなければ null。
+function disabledBy(el) {
+  if (!DISABLEABLE.has(el.tag)) return null;
+  if (el.attrs.has('disabled')) return el;
+  for (let p = el.parent, c = el; p; c = p, p = p.parent) {
+    if (p.tag === 'fieldset' && p.attrs.has('disabled') && p.children.find((x) => x.tag === 'legend') !== c) return p;
+  }
+  return null;
+}
+
+// ---- CSS / JS の走査（文字列として読むだけ）----
+function scanCss(text, file, base, out) {
+  const src = text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+  const stack = [];
+  let start = 0, line = base;
+  const lineAt = [];
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '\n') { line++; continue; }
+    if (ch === '{') {
+      const pre = src.slice(start, i).trim();
+      const ctx = stack.length ? stack[stack.length - 1] : null;
+      if (ctx && (ctx.rule || ctx.skip)) stack.push({ skip: true });
+      else if (pre[0] === '@') stack.push(/^@(media|supports|container|layer)\b/i.test(pre) ? { media: pre.replace(/\s+/g, ' ') } : { skip: true });
+      else {
+        let media = '';
+        for (const s of stack) if (s.media && /^@(media|container)/i.test(s.media)) media = s.media;
+        const startLine = line - (src.slice(start, i).split('\n').length - 1) + (src.slice(start, i).match(/^\s*/)[0].split('\n').length - 1);
+        if (pre && out.length < 5000) out.push({ file, line: startLine, sel: pre.replace(/\s+/g, ' '), media });
+        stack.push({ rule: true });
+      }
+      start = i + 1;
+    } else if (ch === '}') { stack.pop(); start = i + 1; }
+    else if (ch === ';') { const ctx = stack.length ? stack[stack.length - 1] : null; if (!ctx || ctx.media) start = i + 1; }
+  }
+  return lineAt;
+}
+function cssSubjects(sel) {
+  const out = [];
+  for (const part of sel.split(',')) {
+    const last = part.replace(/\[[^\]]*\]/g, '').replace(/::?[\w-]+(\([^)]*\))?/g, '').trim().split(/[\s>+~]+/).pop() || '';
+    const cls = (last.match(/\.(-?[_a-zA-Z][\w-]*)/g) || []).map((x) => x.slice(1));
+    const id = (/#(-?[_a-zA-Z][\w-]*)/.exec(last) || [])[1] || '';
+    const tag = (/^[a-zA-Z][\w-]*/.exec(last) || [''])[0].toLowerCase();
+    if (id || cls.length) out.push({ id, cls, tag });
+  }
+  return out;
+}
+function scanJs(text, file, base, out) {
+  const vars = new Map();
+  const lines = text.split('\n');
+  for (let k = 0; k < lines.length && out.length < 4000; k++) {
+    const ln = lines[k];
+    if (ln.length > 2000) continue;
+    const keys = [];
+    let m;
+    const r1 = /getElementById\(\s*(['"`])([^'"`]+)\1/g;
+    while ((m = r1.exec(ln))) keys.push('i:' + m[2]);
+    const r2 = /querySelector(?:All)?\(\s*(['"`])([^'"`]+)\1/g;
+    while ((m = r2.exec(ln))) for (const x of m[2].match(/[#.][\w-]+/g) || []) keys.push((x[0] === '#' ? 'i:' : 'c:') + x.slice(1));
+    const r3 = /getElementsByClassName\(\s*(['"`])([^'"`]+)\1/g;
+    while ((m = r3.exec(ln))) for (const x of m[2].split(/\s+/).filter(Boolean)) keys.push('c:' + x);
+    const ev = /\.addEventListener\(\s*(['"`])([\w-]+)\1/.exec(ln);
+    const dv = /(?:const|let|var)\s+([\w$]+)\s*=/.exec(ln);
+    if (dv && keys.length) vars.set(dv[1], keys.slice());
+    let targets = keys;
+    if (ev && !keys.length) { const rv = /([\w$]+)\.addEventListener\(/.exec(ln); if (rv && vars.has(rv[1])) targets = vars.get(rv[1]); }
+    for (const key of targets) out.push({ key, file, line: base + k, event: ev ? ev[2] : null });
+  }
+}
+
+// ---- 参照関係の照合 ----
+function buildIndex(doc, opts) {
+  const A = { path: opts.path || '', files: opts.files || null, byId: new Map(), tplById: new Map(), anchors: new Set(), inRefs: new Map(), labelOf: new Map(), submits: new Map(), issues: [], resources: [], cssIndex: null

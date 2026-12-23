@@ -1,0 +1,280 @@
+は CSS で決まります）を作ります。`);
+      else if (d && d[1]) main.push(d[1].replace('{t}', d[1].includes('{t}') ? lab(false) : ''));
+      else if (tag.includes('-')) { conf = 'unknown'; main.push(`独自に定義されたカスタム要素 <${clip(tag, 30)}> です。表示や動作は JavaScript の定義次第のため、このファイルからは分かりません。`); }
+      else { conf = 'unknown'; main.push(`<${clip(tag, 30)}> は HTML 標準の要素として収録されていません（意味は不明です）。`); }
+    }
+  }
+
+  if (LABELABLE.has(tag) && A.labelOf.has(el)) {
+    const lb = A.labelOf.get(el), lt = textOf(lb);
+    main.push(`L${lb.line} のラベル${lt ? `「${clip(lt, 20)}」` : ''}がこの部品の説明になります。`);
+    jump.push({ label: `ラベル L${lb.line}`, line: lb.line });
+  }
+  if (!pressDone) { const d = disabledBy(el); if (d && d !== el) main.push(`L${d.line} の fieldset が disabled のため、この部品も無効です。`); }
+
+  // 残りの属性を行ごとに文章にする
+  const byLine = new Map(), unknownAttrs = [];
+  for (const a of el.attrList) {
+    if (used.has(a.name)) continue;
+    const r = attrSentence(el, a.name, at.get(a.name) || '', A);
+    if (r === null) continue;
+    if (r === undefined) { if (!el.foreign) unknownAttrs.push(a.name); continue; }
+    if (a.line === el.line) main.push(r); else push(byLine, a.line, r);
+  }
+  if (unknownAttrs.length) sups.push({ conf: 'unknown', text: `属性 ${unknownAttrs.slice(0, 5).map((x) => clip(x, 20)).join('、')} の意味は未収録です。` });
+
+  if (!NO_GUESS.has(tag) && !el.foreign) {
+    const g = roleGuess(el);
+    if (g) sups.push({ conf: 'guess', text: `${g.from}から、「${g.text}」の役割と推測します。` });
+    if (A.cssIndex) {
+      const cs = cssCandidates(el, A);
+      if (cs.length) {
+        sups.push({ conf: 'guess', text: `適用される CSS の候補: ${cs.slice(0, 3).map((r) => `${r.file || 'このファイル'} L${r.line}「${clip(r.sel, 30)}」${r.media ? `（${clip(r.media, 40)} の条件つき）` : ''}`).join('、')}。実際にどれが効くかは優先順位や親要素との関係で決まるため断定しません。${cs.some((r) => /width/.test(r.media)) ? '画面幅によって見た目が変わる指定（レスポンシブ対応）が含まれます。' : ''}` });
+        for (const r of cs.slice(0, 4)) jump.push({ label: `CSS 候補 ${r.file || ''} L${r.line} ${clip(r.sel, 24)}`, file: r.file || null, line: r.line });
+      }
+    }
+    if (A.jsIndex) {
+      const id = at.get('id');
+      const refs = (id ? A.jsIndex.get('i:' + id) || [] : []).concat(...classes(el).map((c) => A.jsIndex.get('c:' + c) || [])).slice(0, 3);
+      if (refs.length) {
+        sups.push({ conf: 'guess', text: `JavaScript がこの要素を扱っている候補: ${refs.map((r) => `${r.file || 'このファイル'} L${r.line}${r.event ? `（${r.event}＝${EVENTS[r.event] || r.event} のときの処理を登録）` : '（要素を取得）'}`).join('、')}。名前の一致による候補で、実行時の動作は断定しません。` });
+        for (const r of refs) jump.push({ label: `JS 候補 ${r.file || ''} L${r.line}`, file: r.file || null, line: r.line });
+      }
+    }
+  }
+  return { main, conf, sups, byLine, jump };
+}
+
+// ---- ページ構成の要約 ----
+function buildOutline(root, A) {
+  const out = [];
+  const LAND = new Set(['header', 'nav', 'main', 'section', 'article', 'aside', 'footer', 'form', 'dialog']);
+  const words = (c) => [c.attrs.get('id') || ''].concat(classes(c)).flatMap((x) => splitIdentifier(x));
+  const notable = (c) => {
+    const t = clip(textOf(c), 24), tag = c.tag;
+    if (tag === 'h1') return { label: `h1 見出し「${t}」`, conf: 'confirmed' };
+    if (tag === 'button') return { label: `ボタン${t ? `「${t}」` : ''}`, conf: 'confirmed' };
+    if (tag === 'details') { const s = c.children.find((x) => x.tag === 'summary'); return { label: `折りたたみ${s ? `「${clip(textOf(s), 24)}」` : ''}`, conf: 'confirmed' }; }
+    if (tag === 'iframe') return { label: '埋め込みページ', conf: 'confirmed' };
+    if (tag === 'video') return { label: '動画', conf: 'confirmed' };
+    if (tag === 'audio') return { label: '音声', conf: 'confirmed' };
+    if (tag === 'table') return { label: roleOf(c, A).text, conf: 'confirmed' };
+    const w = words(c);
+    if (w.includes('logo')) return { label: 'ロゴ', conf: 'guess' };
+    if (tag === 'a' && w.some((x) => x === 'btn' || x === 'button' || x === 'cta')) return { label: `ボタン風のリンク${t ? `「${t}」` : ''}`, conf: 'guess' };
+    return null;
+  };
+  const named = (c) => {
+    if (c.tag !== 'div') return false;
+    const p = c.parent ? c.parent.tag : '';
+    if (!(c.attrs.has('id') || p === 'body' || p === 'main' || p === '#root')) return false;
+    if ((c.attrs.get('aria-label') || '').trim()) return true;
+    const g = roleGuess(c);
+    return !!g && !WRAP_ONLY.test(g.text);
+  };
+  const visit = (el, depth) => {
+    for (const c of el.children) {
+      if (c.tag === undefined || out.length >= 300) continue;
+      if (c.tag === 'head' || c.tag === 'script' || c.tag === 'style' || c.tag === 'template' || c.tag === 'svg') continue;
+      let into = depth, land = false;
+      if (LAND.has(c.tag) || named(c)) {
+        const r = roleOf(c, A);
+        out.push({ depth, label: r.text, line: c.line, conf: r.conf });
+        into = depth + 1; land = true;
+      } else {
+        const leaf = notable(c);
+        if (leaf) { out.push({ depth, label: leaf.label, conf: leaf.conf, line: c.line }); continue; }
+      }
+      visit(c, into);
+      if (land && (c.tag === 'footer' || c.tag === 'aside')) {
+        const ext = findAll(c, (x) => x.tag === 'a' && urlInfo(x.attrs.get('href')).kind === 'external', 500);
+        if (ext.length) out.push({ depth: into, label: `外部サイトへのリンク（${ext.length} 件）`, line: ext[0].line, conf: 'confirmed' });
+      }
+    }
+  };
+  visit(root, 0);
+  return out;
+}
+
+// ---- 入口: 行字幕・参照関係・構成要約・構造ツリーを作る ----
+export function analyzeHtml(norm, lines, opts = {}) {
+  const doc = parseHtml(norm);
+  const A = buildIndex(doc, opts);
+  const rows = lines.map(() => ({ items: [], ids: [], comment: false, raw: null, cont: null }));
+  const dummy = { items: [], ids: [], comment: false, raw: null, cont: null };
+  const row = (n) => rows[n - 1] || dummy;
+
+  for (const ev of doc.events) {
+    if (ev.type === 'open') {
+      const el = ev.el, d = describe(el, A);
+      const r = row(el.line);
+      r.items.push({ type: 'open', conf: d.conf, text: d.main.join(''), sups: d.sups, jump: d.jump });
+      const id = el.attrs.get('id');
+      for (const x of (id ? [id] : []).concat(classes(el))) if (r.ids.length < 20 && !r.ids.includes(x)) r.ids.push(x);
+      for (let l = el.line + 1; l <= el.tagEndLine; l++) row(l).cont = el;
+      for (const [line, parts] of d.byLine) row(line).items.push({ type: 'attr', conf: 'confirmed', text: `（L${el.line} の <${el.tag}> の続き）${parts.join('')}`, sups: [], jump: [{ label: `開始タグ L${el.line}`, line: el.line }] });
+    } else if (ev.type === 'close') {
+      const el = ev.el;
+      if (el.endLine === el.line) continue;
+      const r = roleOf(el, A);
+      const text = r.plain ? `${r.text}の終わりです。` : `${r.text}の終わりです。（L${el.line} から${r.conf === 'guess' ? `。名前は${r.why}の推測` : ''}）`;
+      row(ev.line).items.push({ type: 'close', conf: r.conf, text, sups: [], jump: [{ label: `開始タグ L${el.line}`, line: el.line }] });
+    } else if (ev.type === 'text') {
+      if (ev.parent.folded && ev.parent.line === ev.line) continue;
+      row(ev.line).items.push({ type: 'text', conf: 'confirmed', text: `「${clip(ev.text, 40)}」という文字を書きます。`, sups: [], jump: [] });
+    } else if (ev.type === 'raw') {
+      if (!row(ev.line).raw) row(ev.line).raw = ev.parent;
+    } else if (ev.type === 'comment') {
+      for (let l = ev.line; l <= ev.endLine; l++) row(l).comment = true;
+    } else if (ev.type === 'doctype') {
+      row(ev.line).items.push({ type: 'open', conf: 'confirmed', text: /^<!doctype\s+html\s*>/i.test(ev.text) ? 'この文書が HTML（現在の標準の書き方）で書かれていることを、最初に宣言します。' : 'この文書の種類（古い形式の HTML など）を最初に宣言します。', sups: [], jump: [] });
+    } else if (ev.type === 'stray') {
+      row(ev.line).items.push({ type: 'open', conf: 'confirmed', text: `閉じタグ </${clip(ev.tag, 20)}> がありますが、対応する開始タグが見つかりません（書き間違いの可能性があります）。`, sups: [], jump: [] });
+    }
+  }
+
+  const BASE_EV = 'HTML 構造解析（開始タグと終了タグの対応付け・HTML 仕様上の要素と属性の意味・ファイル内の参照関係）に基づく';
+  const MARK = { guess: '【推測】', unknown: '【不明】' };
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i], r = rows[i];
+    let kind, sub, conf = null, ev = [], parts, jump;
+    if (r.items.length) {
+      const shown = r.items.slice(0, 8);
+      sub = shown.map((x) => x.text + x.sups.map((s) => MARK[s.conf] + s.text).join('')).join(' ／ ');
+      if (r.items.length > shown.length) sub += ` ／ …この行にはほかに ${r.items.length - shown.length} 個の部品があります（概要の「HTML 構造ツリー」で確認できます）`;
+      conf = worst(r.items.map((x) => x.conf));
+      kind = r.items.every((x) => x.type === 'close') ? 'close' : 'stmt';
+      parts = [];
+      jump = [];
+      for (const x of r.items.slice(0, 20)) {
+        parts.push({ conf: x.conf, text: x.text });
+        for (const s of x.sups) parts.push({ conf: s.conf, text: s.text });
+        for (const j of x.jump) if (jump.length < 12) jump.push(j);
+      }
+      ev = [BASE_EV];
+      if (parts.some((p) => p.conf === 'guess')) ev.push('「推測」の部分はクラス名・ID・見出しの文章・名前の一致からの候補で、確定ではない');
+      if (parts.some((p) => p.conf === 'unknown')) ev.push('「不明」の部分は辞書未収録、またはこのファイルだけでは決まらない内容（JavaScript・ページ自身の URL など）');
+    } else if (!text.trim()) { kind = 'blank'; sub = ''; }
+    else if (r.comment) { kind = 'comment'; sub = 'コメント（作った人のメモ。画面には表示されません）'; }
+    else if (r.raw) { kind = 'cont'; sub = `↑ L${r.raw.line} の <${r.raw.tag}> の中身（${r.raw.tag === 'style' ? 'CSS' : 'JavaScript など'}。HTML ではないため、ここでは説明しません。実行もしません）`; }
+    else if (r.cont) { kind = 'cont'; sub = `↑ L${r.cont.line} の <${r.cont.tag}> タグの続き`; }
+    else { kind = 'other'; sub = '（この行の説明は未対応）'; conf = 'unknown'; ev = ['対応する説明規則がない']; }
+    const line = { n: i + 1, text, sub, conf, kind, ev, ids: r.ids };
+    if (parts) line.parts = parts;
+    if (jump && jump.length) line.jump = jump;
+    out.push(line);
+  }
+
+  const defs = [];
+  for (const [id, list] of A.byId) for (const el of list) if (defs.length < 500) defs.push({ name: id, kind: 'block', line: el.line, endLine: el.endLine || el.line, container: null, depth: 0 });
+  defs.sort((a, b) => a.line - b.line);
+  const tree = doc.els.slice(0, 1500).map((el) => {
+    const id = el.attrs.get('id'), c = classes(el)[0];
+    const fpart = el.foreign && el.tag !== 'svg' && el.tag !== 'math';
+    const noun = fpart ? SVG_PARTS[el.tag] || '' : TAGS[el.tag] ? TAGS[el.tag][0] : '';
+    return { depth: el.depth, line: el.line, label: `<${clip(el.tag, 24)}>${id ? ' #' + clip(id, 20) : ''}${c ? ' .' + clip(c, 20) : ''}${noun ? ' ― ' + noun : ''}` };
+  });
+  const warnings = [
+    'HTML は構造解析（タグの対応付けと参照関係の照合）で説明しています。読み込んだ HTML やスクリプトは実行せず、画像・CSS・JavaScript などの外部リソースも一切読み込みません。',
+    '「確」は HTML の仕様とこのファイル内の参照関係から言える内容だけです。クラス名・ID・周辺の文章からの推測は【推測】と明記して分けています。',
+  ];
+  if (A.base) warnings.push(`L${A.base.line} の <base> が基準 URL を指定しています。相対リンクや「#…」のリンクの実際の宛先は基準 URL から解決されるため、ページ内移動・同じサイト内とは断定していません（ZIP 内のファイルとの照合も行いません）。`);
+  if (A.issues.length) warnings.push(`参照関係・構造の確認で ${A.issues.length} 件の指摘があります（「概要」に一覧があります。最初は L${A.issues[0].line}）。`);
+  if (doc.els.length > tree.length) warnings.push(`要素が多いため、構造ツリーは先頭 ${tree.length} 個までです。`);
+  return { lines: out, defs, warnings, html: { outline: buildOutline(doc.root, A), issues: A.issues, resources: A.resources, tree, counts: A.counts } };
+}
+<<<END FILE>>>
+<<<FILE tests/html.test.mjs>>>
+// v7〜v8: HTML 構造解析のテスト（構文解析器は不要）。期待値は実装を机上で追って書いたもの。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { analyzeText } from '../src/core/analyze.js';
+import { parseHtml } from '../src/core/html.js';
+
+const html = (text, extra = {}) => analyzeText({ path: 'index.html', text, ...extra });
+function aligned(r, src) {
+  const lines = src.replace(/\n$/, '').split('\n');
+  assert.equal(r.lines.length, lines.length);
+  r.lines.forEach((l, i) => {
+    assert.equal(l.n, i + 1);
+    assert.equal(l.text, lines[i]);
+    if (lines[i].trim()) assert.ok(l.sub.length > 0, `L${i + 1} に字幕がない`);
+  });
+}
+
+test('字幕の品質基準: ページ内メニュー（仕様 3 章の例）', async () => {
+  const src = [
+    '<nav class="desktop-nav" aria-label="ページ内メニュー">',
+    '  <a href="#how">体験の流れ</a>',
+    '  <a href="#access">アクセス</a>',
+    '</nav>',
+  ].join('\n');
+  const r = await html(src);
+  assert.equal(r.lang, 'html');
+  aligned(r, src);
+  const L = (n) => r.lines[n - 1];
+  assert.match(L(1).sub, /^ページ内を移動するためのメニューを作ります。/);
+  assert.equal(L(1).conf, 'confirmed');
+  assert.match(L(2).sub, /^「体験の流れ」というリンクを作り、IDがhowの場所を移動先に指定します。/);
+  assert.match(L(3).sub, /^「アクセス」というリンクを作り、IDがaccessの場所を移動先に指定します。/);
+  assert.match(L(4).sub, /^ページ内メニューの終わりです。/);
+  assert.equal(L(4).kind, 'close');
+  // 属性の羅列（name="value"）をそのまま字幕にしない
+  assert.doesNotMatch(L(1).sub, /class="/);
+  // クラス名からの推測は主文と分けて表示する
+  assert.match(L(1).sub, /【推測】/);
+  assert.ok(L(1).parts.some((p) => p.conf === 'guess'));
+  assert.ok(L(1).parts.some((p) => p.conf === 'confirmed'));
+});
+
+test('字幕の品質基準: meta charset と details', async () => {
+  const r1 = await html('<meta charset="UTF-8">');
+  assert.equal(r1.lines[0].sub, 'このページの文字コードをUTF-8に指定しています。日本語などを正しく表示するための設定です。');
+  assert.equal(r1.lines[0].conf, 'confirmed');
+  const src = ['<details>', '  <summary>予約は必要ですか？</summary>', '  <p>予約なしでも利用できます。</p>', '</details>'].join('\n');
+  const r2 = await html(src);
+  aligned(r2, src);
+  assert.match(r2.lines[0].sub, /^クリックすると回答を開いたり閉じたりできる、折りたたみ式の領域を作ります。/);
+  assert.match(r2.lines[1].sub, /「予約は必要ですか？」という折りたたみの見出し/);
+  assert.match(r2.lines[2].sub, /^「予約なしでも利用できます。」という段落を作ります。/);
+  assert.match(r2.lines[3].sub, /予約は必要ですか？.*の終わりです。/);
+});
+
+const LP = [
+  '<!DOCTYPE html>',                                                   // 1
+  '<html lang="ja">',                                                  // 2
+  '<head>',                                                            // 3
+  '  <meta charset="UTF-8">',                                          // 4
+  '  <meta name="viewport" content="width=device-width, initial-scale=1">', // 5
+  '  <title>カフェ体験</title>',                                        // 6
+  '  <link rel="stylesheet" href="style.css">',                        // 7
+  '</head>',                                                           // 8
+  '<body>',                                                            // 9
+  '  <!-- ヘッダー -->',                                                // 10
+  '  <header class="site-header">',                                    // 11
+  '    <a class="logo" href="/">Cafe</a>',                             // 12
+  '    <nav class="desktop-nav" aria-label="ページ内メニュー">',         // 13
+  '      <a href="#how">体験の流れ</a>',                                // 14
+  '      <a href="#access">アクセス</a>',                               // 15
+  '    </nav>',                                                        // 16
+  '    <a class="btn"',                                                // 17
+  '       href="#reserve"',                                            // 18
+  '       data-track="header-cta">予約する</a>',                        // 19
+  '  </header>',                                                       // 20
+  '  <main>',                                                          // 21
+  '    <section id="how">',                                            // 22
+  '      <h2>体験の流れ</h2>',                                          // 23
+  '      <img src="img/flow.png" alt="体験の流れの図">',                 // 24
+  '      <br>',                                                        // 25
+  '    </section>',                                                    // 26
+  '    <section id="access">',                                         // 27
+  '      <h2>アクセス</h2>',                                            // 28
+  '      <iframe src="https://maps.example.com/embed" title="地図"></iframe>', // 29
+  '    </section>',                                                    // 30
+  '    <section id="reserve">',                                        // 31
+  '      <h2>ご予約</h2>',                                              // 32
+  '      <p>お電話でどうぞ。</p>',                                       // 33
+  '    </section>',                                                    // 34
+  '  </main>',                                                         // 35
+  '',                                                                  //

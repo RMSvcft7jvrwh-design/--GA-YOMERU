@@ -1,0 +1,5 @@
+{"id":"literal","lines":[{"n":3,"sub":"変数 status（String 型） を宣言し、文字列 \"（不明）\" で初期化する","headline":"変数 status（String 型） を宣言し、文字列 \"\" で初期化する（不明）","conf":"confirmed"}]}
+{"id":"distinct","length":19,"headline":"値を設定し、処理を呼び出す（型未解決）"}
+{"id":"nested","length":100,"headline":"変数 x（int 型） を宣言し、a + a + a + a + a + a + a + a + a + a…（中略・全文は詳細）… で初期化する（型が未解決または辞書未収録のため具体的な動作は不明）"}
+{"id":"comment","lines":[]}
+{"privateAggregate":true,"max":100,"withHead":231,"changed":29,"warningFull":53,"warningHead":29}

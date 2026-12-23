@@ -1,0 +1,76 @@
+{
+  "service_worker": true,
+  "java": {
+    "rows": [
+      "1\nclass Stock {\n確クラス Stock の定義",
+      "2\n int count = 3;\n確フィールド count（int 型） を宣言し、3 で初期化する",
+      "3\n int twice() { return count * 2; }\n確メソッド twice の定義（引数: なし、戻り値の型: int） ／ count と 2 を掛けた値 を呼び出し元に返して、この関数の処理を終える",
+      "4\n}\n↑ L1 から始まるまとまりの終わり"
+    ],
+    "row_count": 4,
+    "expected": 4,
+    "width_ok": true
+  },
+  "javascript": {
+    "rows": [
+      "1\nconst arr = [1, 2];\n確定数（再代入不可の変数） arr を宣言し、配列 [1, 2] で初期化する",
+      "2\narr.push(8);\n確arr の末尾に 8 を追加する",
+      "3\nother.clear();\n不other の clear メソッドを呼び出す（型が未解決または辞書未収録のため具体的な動作は不明）"
+    ],
+    "row_count": 3,
+    "expected": 3,
+    "width_ok": true
+  },
+  "python": {
+    "rows": [
+      "1\nitems = []\n確変数 items に 空のリスト を代入する",
+      "2\nitems.append(4)\n確items の末尾に 4 を追加する",
+      "3\nprint(len(items))\n確items の要素数（長さ） を標準出力に表示する"
+    ],
+    "row_count": 3,
+    "expected": 3,
+    "width_ok": true
+  },
+  "reader_width": {
+    "viewport": 390,
+    "body": 390
+  },
+  "xss": {
+    "literal_visible": true,
+    "no_dom_img": true,
+    "no_execution": true
+  },
+  "zip_title": "src/a.js",
+  "files_panel": "読込 2 件／スキップ 0 件／索引対象外 0 件\n\nsrc/a.jsJavaScript\nsrc/b.jsJavaScript",
+  "overview_panel": "ここに示すのは静的に読み取れた構造だけです。業務上の目的や実行時の経路は分かりません。\n\n集計\n\n言語 JavaScript／全 2 行／説明対象 2 行（確定 1・推測 0・不明 1）／空行 0・コメント 0\n\nクラス等 0・関数/メソッド 0・分岐 0・繰り返し 0・例外処理 0\n\n構造（定義）（0）\n\n定義は見つかりませんでした。\n\n処理順（最上位の文を上から）（2）\nL1 モジュール ./b.js から add を取り込む（import）\nL2 定数（再代入不可の変数） result を宣言し、import された add を引数 1、2 で呼び出した結果（定義がこのファイルの外にあるため動作は不明） で初期化する\n追跡できた呼び出し関係（1）\n（トップレベル） → add（./b.js から import） L2\nimport（1）\nL1 ./b.js → add\n未解決（動作を断定していない名前）（1）\n不add（import 元 ./b.js の定義が必要） L2検索\nファイル間の対応（プロジェクト内）（1）\n確add: src/b.js の L1 で定義（import 文とファイル名の対応による） 開く L1",
+  "search_panel": "検索語は端末の外へ送信されません。辞書・このファイル・読み込んだプロジェクトの中だけを探します。\n\nこのファイルの定義（同名が複数ある場合、どれが参照されるかは行ごとに異なります）\n\n該当なし\n\nこのファイルでの出現（参照）\nL1 import { add } from \"./b.js\";\nL2 const result = add(1,2);\nAPI 辞書（収録分のみ。同名でも型が違えば別物です）\nSet.add(x)（ECMAScript 2023・ECMAScript 仕様と主要ブラウザ API の要約）\nレシーバ に （省略） を追加する（既にあれば何もしない）\ndocument.addEventListener(type, fn)（ECMAScript 2023・ECMAScript 仕様と主要ブラウザ API の要約）\n文書で （省略） イベントが起きたら （省略） を実行するよう登録する\n識別子の辞書（名前からの推測）\n\n推add＝追加する\n\nadd: 追加する\nプロジェクト全体\n定義add（関数） src/b.js L1\n出現src/a.js L1 import { add } from \"./b.js\";\n出現src/a.js L2 const result = add(1,2);\n出現src/b.js L1 export function add(a,b) { return a+b; }",
+  "cross_file_jump": "src/b.js",
+  "jump_row_marked": "row k-stmt hit",
+  "manual_override": "言語: Python（手動指定）",
+  "scope_detail": "  return repeat();\n\n確関数 repeat（L3 で定義）を呼び出した結果 を呼び出し元に返して、この関数の処理を終える\n\n確度: 確定（構文・仕様、または解決済みの定義・参照・辞書に根拠あり）\n\n根拠\n関数 repeat は L3 で定義\nこの行の識別子\nrepeat 確関数の定義 L3 推同名の関数定義 L1（この行の参照先とは限らない） 参照を探す",
+  "rebound_detail": "f()\n\n不f を呼び出す（同名の再定義・再代入・引数などがあるため、どの定義が呼ばれるかは断定できない）\n\n確度: 不明（情報不足・未対応）\n\n根拠\nf は L3 などで代入・変数宣言・引数・import により束縛し直されている可能性があるため、L1 の定義が呼ばれるとは断定できない\n候補: L1 の f の定義（確定ではない）\nこの行の識別子\nf 推同名の関数定義 L1（この行の参照先とは限らない） 推直近の宣言 L3 参照を探す",
+  "offline_new_analysis": [
+    "1\ndef plus(a,b):\n確関数 plus の定義（引数: a、b）",
+    "2\n    return a+b\n確a と b を足した値（文字列などの場合は連結） を呼び出し元に返して、この関数の処理を終える",
+    "3\nprint(plus(2,3))\n確関数 plus（L1 で定義）を引数 2、3 で呼び出した結果 を標準出力に表示する"
+  ],
+  "storage": {
+    "local": 0,
+    "session": 0,
+    "indexed": 0,
+    "cache": [
+      "yomeru-50a4fffff115610d"
+    ]
+  },
+  "source_cleared": true,
+  "external_requests": [],
+  "page_errors": [],
+  "desktop_width": {
+    "viewport": 1440,
+    "body": 1440
+  },
+  "desktop_detail_width": {
+    "viewport": 1440,
+    "body": 1440
+  }
+}

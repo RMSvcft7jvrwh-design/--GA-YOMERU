@@ -1,0 +1,22 @@
+{
+  "src/core/headline.js": {
+    "before": null,
+    "after": "12ff3aab08b9448cfd9a83fb0c5a4b9f226c125d46c8afb2f717e794626f4d62"
+  },
+  "tests/stage1.test.mjs": {
+    "before": null,
+    "after": "fedec0802a34c370f50fc632d6180804fe3bc9019ce68b66908d1b72059a85a8"
+  },
+  "src/core/analyze.js": {
+    "before": "f32420bb37f236195ed8f1d7489147cef07a8dda075942e64c7b61353625ddab",
+    "after": "03dee26e1dea66d3314c4e0f69ae9e543f8b86dec8a2ce725b0c2719e1196c9c"
+  },
+  "src/app.js": {
+    "before": "f1f7e66f1c1f0807fea9b930cb5bacf09dbd8533d2856846b689e4b1cc80b680",
+    "after": "fedb0f5687e5e75bab1df3990ba69960c6d77a2fc139cb8bc5d21aaaa61fac28"
+  },
+  "bench/stage0/run.mjs": {
+    "before": "779ee2c3f1f3a1d9468f64064b7497817e32efbd7b99430dc8b03259c2406f48",
+    "after": "0623e186f1affe04050da915aaeb812b516eff2ced0aae1b23e265877b6302a0"
+  }
+}

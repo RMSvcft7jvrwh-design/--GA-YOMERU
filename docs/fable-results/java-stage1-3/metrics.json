@@ -1,0 +1,59 @@
+{
+  "baseline": {
+    "headline": {
+      "count": 231,
+      "median": 20,
+      "p90": 122,
+      "p95": 182,
+      "max": 532
+    },
+    "confidence": {
+      "confirmed": 83,
+      "guess": 0,
+      "unknown": 35,
+      "none": 113
+    },
+    "lineMapping": {
+      "expected": 300,
+      "actual": 300,
+      "mismatched": 0,
+      "missingSub": 0,
+      "ok": true
+    },
+    "typeUnresolved": {
+      "total": 53,
+      "lines": 31,
+      "linesWithRepeat": 13,
+      "repeatsBeyondFirst": 22
+    }
+  },
+  "candidate": {
+    "headline": {
+      "count": 231,
+      "median": 20,
+      "p90": 99,
+      "p95": 100,
+      "max": 100
+    },
+    "confidence": {
+      "confirmed": 83,
+      "guess": 0,
+      "unknown": 35,
+      "none": 113
+    },
+    "lineMapping": {
+      "expected": 300,
+      "actual": 300,
+      "mismatched": 0,
+      "missingSub": 0,
+      "ok": true
+    },
+    "typeUnresolved": {
+      "total": 29,
+      "lines": 29,
+      "linesWithRepeat": 0,
+      "repeatsBeyondFirst": 0
+    }
+  },
+  "same_semantics_excluding_headline": true
+}

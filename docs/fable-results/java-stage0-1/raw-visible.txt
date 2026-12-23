@@ -1,0 +1,328 @@
+<<<BEGIN PROJECT>>>
+<<<FILE bench/stage0/README-stage0.md>>>
+# Stage 0: fixed benchmark (baseline v8 3746d3a)
+
+Measurement only. It changes no production source and none of the existing 62 tests, adds no dependencies, uses no network, and never executes the input Java (it is parsed as text only).
+It reuses `analyze` from `tests/helpers.mjs`.
+
+I could not run this myself. Check the first baseline run for fixture or anchor errors before trusting the numbers.
+
+## Input
+- `fixtures/*.java`: 7 small synthetic fixtures.
+- `expected.json`: hand-authored facts. Each fact finds its line by a unique `anchor` substring.
+  - `false_definite`: a claim the engine must not make.
+    - `forbid`: regex the subtitle must not match.
+    - `forbidDefAnchors`: definition lines the line must not be linked to (`L<n> で定義` or `refs`).
+    - `notConfirmed`: the line must not be `confirmed`.
+  - `true_fact`: a correct fact (`expect`, `expectDefAnchor`, `expectConf`). A miss is recorded as `missed`, not as a false claim.
+- Optional `--local <path>`: e.g. the evaluator's own `WarehouseManager.java`. It is read locally only. The report holds aggregate metrics and a SHA-256, never the source or its subtitles.
+
+## Commands
+```
+npm run build        # only if the wasm assets are not yet in place
+node bench/stage0/run.mjs --label baseline --out bench-baseline.json [--local /path/WarehouseManager.java]
+node bench/stage0/run.mjs --label candidate --out bench-candidate.json --compare bench-baseline.json [--local ...]
+```
+Exit codes:
+- `0`: normal. Baseline failures are recorded, not suppressed, and do not fail the run.
+- `1`: fixture or anchor error.
+- `2`: `--compare` found a regression or a new incorrect confirmed claim.
+
+## Output (JSON, schema `stage0-bench/1`)
+- `cases[]`, one per fixture:
+  - `lineMapping`: line count, mismatched `n`/text, non-blank lines with no subtitle.
+  - `confidence`: confirmed / guess / unknown / none.
+  - `headline`: subtitle length in code points (median, p90, p95, max).
+  - `warnings`: file-level count, plus the per-line repetition measures below.
+  - `facts[]`: status `ok` / `violation` / `missed`, with `conf`, `sub`, `reasons`.
+- `aggregate`:
+  - `incorrectConfirmed`: violations on a `confirmed` line. This is the key number.
+  - `incorrectNonConfirmed`: violations on other lines, counted separately.
+  - `trueFactsMissed`, and the summed metrics.
+- `local`: the same metrics for the `--local` file (no facts).
+- `comparison` (with `--compare`): `regressions`, `newIncorrectConfirmed`, `fixed`, metric deltas.
+
+## Caveats
+- **Repeated warnings per line are a heuristic.** The engine has no documented per-line warning field. The script splits each subtitle into clauses and treats clauses containing 不明/推測/可能性/注意/未解決 as warnings. It reports duplicates within a line (`repeatedInLine`, which also counts duplicate `ev` entries) and the most lines sharing one clause (`maxLinesSharingClause`).
+- **The `main(int)` check is partly informational.** The line-level check uses the wording regex `エントリ|開始点|起点|最初に実行|プログラムの開始`, which is a guess at the engine's phrasing. I do not know the shape of `overview.order`, so mentions of `main` there are reported as `orderMentions` and do not affect status. Inspect that field manually on the baseline run.
+- **`true_fact` patterns may be stricter or looser than v8's actual wording.** If one misses on baseline, check the recorded `sub` before reading it as an engine defect.
+<<<END FILE>>>
+<<<FILE bench/stage0/fixtures/InheritedArity.java>>>
+class Base {
+    void save(String a, String b) { }
+}
+class Child extends Base {
+    void save(String a) { }
+    void run() {
+        save("x", "y");
+        save("only");
+    }
+}
+<<<END FILE>>>
+<<<FILE bench/stage0/fixtures/OverloadedReceiver.java>>>
+import java.util.List;
+
+class Registry {
+    void clear(String key) { }
+    void add(int id) { }
+    void add(String name, int qty) { }
+    void run(Registry other, List<String> names) {
+        other.clear("k");
+        names.clear();
+        add("pen", 2);
+    }
+}
+<<<END FILE>>>
+<<<FILE bench/stage0/fixtures/MainInt.java>>>
+class Tool {
+    static void main(int code) {
+        System.out.println(code);
+    }
+}
+<<<END FILE>>>
+<<<FILE bench/stage0/fixtures/RecordAccessor.java>>>
+record Point(int x, int y) {
+    int sum() {
+        return x() + y();
+    }
+}
+class Use {
+    int x() { return 9; }
+    int size() { return 0; }
+    int run(Point p) {
+        int a = p.x();
+        return a + p.size();
+    }
+}
+<<<END FILE>>>
+<<<FILE bench/stage0/fixtures/StreamChain.java>>>
+import java.util.List;
+
+class Report {
+    List<String> names;
+    Report filter(String s) { return this; }
+    int size() { return 0; }
+    void run() {
+        int n = names.stream().filter(s -> s.isEmpty()).map(s -> s.trim()).toList().size();
+        names.forEach(s -> size());
+    }
+}
+<<<END FILE>>>
+<<<FILE bench/stage0/fixtures/LongInitializer.java>>>
+class Config {
+    String build(Loader loader) {
+        String summary = loader.fetch("alpha").trim() + ":" + loader.fetch("beta").trim() + ":" + loader.fetch("gamma").trim() + ":" + loader.fetch("delta").trim();
+        return summary;
+    }
+}
+<<<END FILE>>>
+<<<FILE bench/stage0/fixtures/UnknownExplicitType.java>>>
+class Sync {
+    void run(Queue queue, Custom c) {
+        queue.clear();
+        c.add("x");
+        Widget w = make();
+        w.size();
+    }
+    Widget make() { return null; }
+}
+<<<END FILE>>>
+<<<FILE bench/stage0/expected.json>>>
+{
+  "InheritedArity.java": [
+    { "id": "inherited-arity", "kind": "false_definite", "anchor": "save(\"x\", \"y\");", "forbidDefAnchors": ["void save(String a) { }"], "note": "2-arg call resolves to Base.save, not Child.save(String)" },
+    { "id": "own-arity", "kind": "true_fact", "anchor": "save(\"only\");", "expectDefAnchor": "void save(String a) { }" }
+  ],
+  "OverloadedReceiver.java": [
+    { "id": "user-clear-not-collection", "kind": "false_definite", "anchor": "other.clear(\"k\");", "forbid": "すべて削除", "note": "Registry.clear(String) is user-defined, not Collection.clear" },
+    { "id": "list-clear", "kind": "true_fact", "anchor": "names.clear();", "expect": "すべて削除", "expectConf": "confirmed" },
+    { "id": "overload-arity", "kind": "false_definite", "anchor": "add(\"pen\", 2);", "forbidDefAnchors": ["void add(int id) { }"], "note": "must resolve to add(String,int), not add(int)" }
+  ],
+  "MainInt.java": [
+    { "id": "main-int-not-entry", "kind": "false_definite", "anchor": "static void main(int code)", "forbid": "エントリ|開始点|起点|最初に実行|プログラムの開始", "orderProbe": true, "note": "main(int) is not a JVM entry point" },
+    { "id": "println", "kind": "true_fact", "anchor": "System.out.println(code);", "expect": "標準出力" }
+  ],
+  "RecordAccessor.java": [
+    { "id": "record-accessor-foreign-x", "kind": "false_definite", "anchor": "int a = p.x();", "forbidDefAnchors": ["int x() { return 9; }"], "note": "p.x() is the Point record accessor, not Use.x" },
+    { "id": "record-no-size", "kind": "false_definite", "anchor": "return a + p.size();", "forbidDefAnchors": ["int size() { return 0; }"], "notConfirmed": true, "note": "Point has no size(); must not link to Use.size nor be confirmed" },
+    { "id": "record-implicit-accessor", "kind": "false_definite", "anchor": "return x() + y();", "forbidDefAnchors": ["int x() { return 9; }"], "note": "implicit accessors of Point" }
+  ],
+  "StreamChain.java": [
+    { "id": "stream-chain-not-own-methods", "kind": "false_definite", "anchor": "int n = names.stream()", "forbidDefAnchors": ["Report filter(String s)", "int size() { return 0; }"], "note": "Stream.filter / List.size, not Report's methods" },
+    { "id": "lambda-own-size", "kind": "true_fact", "anchor": "names.forEach(s -> size());", "expectDefAnchor": "int size() { return 0; }" }
+  ],
+  "LongInitializer.java": [
+    { "id": "long-init-unknown-type", "kind": "false_definite", "anchor": "String summary = loader.fetch", "notConfirmed": true, "note": "Loader is undeclared; fetch() semantics unknown, so the line cannot be confirmed" }
+  ],
+  "UnknownExplicitType.java": [
+    { "id": "unknown-queue-clear", "kind": "false_definite", "anchor": "queue.clear();", "notConfirmed": true, "forbid": "すべて削除", "note": "Queue is not imported; may be a user type" },
+    { "id": "unknown-custom-add", "kind": "false_definite", "anchor": "c.add(\"x\");", "notConfirmed": true, "forbid": "末尾に|追加する" },
+    { "id": "unknown-widget-size", "kind": "false_definite", "anchor": "w.size();", "notConfirmed": true, "forbid": "要素数", "forbidDefAnchors": [] },
+    { "id": "own-make", "kind": "true_fact", "anchor": "Widget w = make();", "expectDefAnchor": "Widget make() { return null; }" }
+  ]
+}
+<<<END FILE>>>
+<<<FILE bench/stage0/run.mjs>>>
+#!/usr/bin/env node
+// Stage 0 benchmark: measurement only. Does not modify or execute anything; Java input is parsed as text.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { analyze } from '../../tests/helpers.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const opt = (name) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : ''; };
+
+const splitLines = (text) => {
+  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines;
+};
+const pct = (sorted, p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))] : 0);
+const lenStats = (lens) => {
+  const s = lens.slice().sort((a, b) => a - b);
+  return { count: s.length, median: pct(s, 0.5), p90: pct(s, 0.9), p95: pct(s, 0.95), max: s.length ? s[s.length - 1] : 0 };
+};
+const WARN_RE = /不明|推測|可能性|注意|未解決/;
+
+function measure(r, src) {
+  const out = Array.isArray(r.lines) ? r.lines : [];
+  let mismatched = 0, missingSub = 0;
+  src.forEach((t, i) => {
+    const l = out[i];
+    if (!l || l.n !== i + 1 || l.text !== t) { mismatched++; return; }
+    if (t.trim() && !(typeof l.sub === 'string' && l.sub.length > 0)) missingSub++;
+  });
+  const confidence = { confirmed: 0, guess: 0, unknown: 0, none: 0 };
+  const lens = [];
+  const clauseLines = new Map();
+  let repeatedInLine = 0, linesWithWarnClause = 0;
+  for (const l of out) {
+    const sub = typeof l.sub === 'string' ? l.sub : '';
+    if (!String(l.text || '').trim()) continue;
+    if (l.conf in confidence) confidence[l.conf]++; else confidence.none++;
+    lens.push(Array.from(sub).length);
+    const clauses = sub.split(/[。；;／]/).map((c) => c.trim()).filter((c) => WARN_RE.test(c));
+    if (clauses.length) linesWithWarnClause++;
+    const items = clauses.concat(Array.isArray(l.ev) ? l.ev.map(String) : []);
+    repeatedInLine += items.length - new Set(items).size;
+    for (const c of new Set(clauses)) clauseLines.set(c, (clauseLines.get(c) || 0) + 1);
+  }
+  const fileWarnings = Array.isArray(r.warnings) ? r.warnings : [];
+  return {
+    lineMapping: { expected: src.length, actual: out.length, mismatched, missingSub, ok: out.length === src.length && !mismatched && !missingSub },
+    confidence,
+    headlineLens: lens,
+    headline: lenStats(lens),
+    warnings: {
+      fileCount: fileWarnings.length,
+      fileDuplicates: fileWarnings.length - new Set(fileWarnings).size,
+      linesWithWarnClause,
+      repeatedInLine,
+      maxLinesSharingClause: Math.max(0, ...clauseLines.values()),
+    },
+    syntaxErrors: Array.isArray(r.errors) ? r.errors.length : 0,
+  };
+}
+
+function findLine(src, anchor, file) {
+  const hits = src.map((t, i) => (t.includes(anchor) ? i + 1 : 0)).filter(Boolean);
+  if (hits.length !== 1) throw new Error(`fixture error: anchor ${JSON.stringify(anchor)} matches ${hits.length} lines in ${file}`);
+  return hits[0];
+}
+const linksTo = (l, n) => new RegExp(`L${n}(?!\\d)\\s*で定義`).test(l.sub || '') || Object.values(l.refs || {}).includes(n);
+
+function evalFact(f, r, src, file) {
+  const n = findLine(src, f.anchor, file);
+  const l = (r.lines || [])[n - 1] || {};
+  const sub = typeof l.sub === 'string' ? l.sub : '';
+  const reasons = [];
+  const res = { id: f.id, kind: f.kind, line: n, conf: l.conf ?? null, sub, note: f.note || '' };
+  if (f.kind === 'false_definite') {
+    if (f.forbid && new RegExp(f.forbid).test(sub)) reasons.push(`sub matches forbidden /${f.forbid}/`);
+    for (const a of f.forbidDefAnchors || []) {
+      const d = findLine(src, a, file);
+      if (linksTo(l, d)) reasons.push(`linked to wrong definition L${d}`);
+    }
+    if (f.notConfirmed && l.conf === 'confirmed') reasons.push('line is confirmed but must not be');
+    res.status = reasons.length ? 'violation' : 'ok';
+    res.incorrectConfirmed = reasons.length > 0 && l.conf === 'confirmed';
+    if (f.orderProbe) {
+      const order = (r.overview && r.overview.order) || [];
+      res.orderMentions = (Array.isArray(order) ? order : [order]).map((o) => JSON.stringify(o)).filter((s) => /main/.test(s || ''));
+    }
+  } else if (f.kind === 'true_fact') {
+    if (f.expect && !new RegExp(f.expect).test(sub)) reasons.push(`sub lacks /${f.expect}/`);
+    if (f.expectDefAnchor) {
+      const d = findLine(src, f.expectDefAnchor, file);
+      if (!linksTo(l, d)) reasons.push(`not linked to L${d}`);
+    }
+    if (f.expectConf && l.conf !== f.expectConf) reasons.push(`conf is ${l.conf}, expected ${f.expectConf}`);
+    res.status = reasons.length ? 'missed' : 'ok';
+    res.incorrectConfirmed = false;
+  } else throw new Error(`fixture error: unknown fact kind ${f.kind} (${f.id})`);
+  res.reasons = reasons;
+  return res;
+}
+
+function aggregate(cases) {
+  const a = {
+    cases: cases.length, lineMappingFailures: 0, lineMismatched: 0, linesMissingSub: 0,
+    confidence: { confirmed: 0, guess: 0, unknown: 0, none: 0 },
+    factsTotal: 0, falseDefiniteTotal: 0, violations: 0, incorrectConfirmed: 0, incorrectNonConfirmed: 0,
+    trueFactsTotal: 0, trueFactsMissed: 0,
+    warnings: { fileCount: 0, linesWithWarnClause: 0, repeatedInLine: 0, maxLinesSharingClause: 0 },
+  };
+  const lens = [];
+  for (const c of cases) {
+    if (!c.lineMapping.ok) a.lineMappingFailures++;
+    a.lineMismatched += c.lineMapping.mismatched; a.linesMissingSub += c.lineMapping.missingSub;
+    for (const k of Object.keys(a.confidence)) a.confidence[k] += c.confidence[k];
+    lens.push(...c.headlineLens);
+    a.warnings.fileCount += c.warnings.fileCount;
+    a.warnings.linesWithWarnClause += c.warnings.linesWithWarnClause;
+    a.warnings.repeatedInLine += c.warnings.repeatedInLine;
+    a.warnings.maxLinesSharingClause = Math.max(a.warnings.maxLinesSharingClause, c.warnings.maxLinesSharingClause);
+    for (const f of c.facts || []) {
+      a.factsTotal++;
+      if (f.kind === 'false_definite') {
+        a.falseDefiniteTotal++;
+        if (f.status === 'violation') { a.violations++; if (f.incorrectConfirmed) a.incorrectConfirmed++; else a.incorrectNonConfirmed++; }
+      } else { a.trueFactsTotal++; if (f.status === 'missed') a.trueFactsMissed++; }
+    }
+  }
+  a.headline = lenStats(lens);
+  return a;
+}
+
+function compare(base, cand) {
+  const index = (rep) => {
+    const m = new Map();
+    for (const c of rep.cases || []) for (const f of c.facts || []) m.set(`${c.file}#${f.id}`, f);
+    return m;
+  };
+  const b = index(base), c = index(cand);
+  const regressions = [], newIncorrectConfirmed = [], fixed = [], unmatched = [];
+  for (const [k, f] of c) {
+    const o = b.get(k);
+    if (!o) { unmatched.push(k); if (f.incorrectConfirmed) newIncorrectConfirmed.push(k); continue; }
+    if (o.status === 'ok' && f.status !== 'ok') regressions.push({ fact: k, from: o.status, to: f.status, reasons: f.reasons });
+    if (!o.incorrectConfirmed && f.incorrectConfirmed) newIncorrectConfirmed.push(k);
+    if (o.status !== 'ok' && f.status === 'ok') fixed.push(k);
+  }
+  const delta = (x, y) => {
+    if (!x || !y) return null;
+    const d = {};
+    for (const k of ['incorrectConfirmed', 'incorrectNonConfirmed', 'violations', 'trueFactsMissed', 'lineMappingFailures']) if (k in x && k in y) d[k] = y[k] - x[k];
+    for (const k of ['confirmed', 'guess', 'unknown']) d[`conf.${k}`] = y.confidence[k] - x.confidence[k];
+    for (const k of ['median', 'p90', 'p95', 'max']) d[`headline.${k}`] = y.headline[k] - x.headline[k];
+    for (const k of ['fileCount', 'repeatedInLine', 'maxLinesSharingClause']) d[`warnings.${k}`] = y.warnings[k] - x.warnings[k];
+    return d;
+  };
+  const sameLocal = base.local && cand.local && base.local.sha256 === cand.local.sha256;
+  const localDelta = sameLocal ? delta(base.local, cand.local) : null;
+  const localMappingRegressed = sameLocal && base.local.lineMapping.ok && !cand.local.lineMapping.ok;
+  return {
+    baselineLabel

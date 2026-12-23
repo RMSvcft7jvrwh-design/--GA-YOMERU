@@ -1,0 +1,5 @@
+
+> code-ga-yomeru@0.1.0 build
+> node scripts/build.mjs
+
+build ok: 34 files, 1911 KiB, version 938d2faa8666b8c9

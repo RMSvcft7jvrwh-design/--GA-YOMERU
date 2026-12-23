@@ -7,6 +7,7 @@ import { java } from './lang-java.js';
 import { javascript } from './lang-javascript.js';
 import { python } from './lang-python.js';
 import { analyzeSimple } from './simple.js';
+import { analyzeHtml } from './html.js';
 
 export const TREE = { java, javascript, python };
 const SIMPLE = new Set(['sql', 'html', 'css']);
@@ -55,7 +56,8 @@ function emptyOverview() {
   return { structure: [], order: [], calls: [], unresolved: [], imports: [], counts: {} };
 }
 
-export async function analyzeText({ path = '', text, langOverride = '', getParser }) {
+// projectFiles: ZIP 読込時だけ渡される Map（パス → 本文）。HTML から参照される CSS/JS の照合に使う。
+export async function analyzeText({ path = '', text, langOverride = '', getParser, projectFiles = null }) {
   const { norm, lines } = validateText(text);
   const warnings = [];
   let detection, lang;
@@ -90,6 +92,15 @@ export async function analyzeText({ path = '', text, langOverride = '', getParse
       ? { n: i + 1, text: t, sub: '（言語が不明なため説明なし）', conf: 'unknown', kind: 'other', ev: ['言語が判定できない、または未対応'], ids: [] }
       : { n: i + 1, text: t, sub: '', conf: null, kind: 'blank', ev: [], ids: [] }));
     return { ...base, lang: 'unknown', langLabel: LANG_LABELS.unknown, lines: out, overview: emptyOverview(), stats: stats(out) };
+  }
+
+  if (lang === 'html') {
+    const r = analyzeHtml(norm, lines, { path, files: projectFiles instanceof Map ? projectFiles : null });
+    for (const w of r.warnings) warnings.push(w);
+    const ov = emptyOverview();
+    ov.structure = r.defs;
+    ov.html = r.html;
+    return { ...base, langLabel: 'HTML（構造解析）', lines: r.lines, overview: ov, defs: r.defs, stats: stats(r.lines) };
   }
 
   if (SIMPLE.has(lang)) {

@@ -29,8 +29,16 @@ async function getParser(lang) {
   return parsers.get(lang);
 }
 
+// ZIP 内のテキスト（パス → 本文）。HTML から参照される CSS/JS の照合にだけ使う。
+function projectTexts() {
+  if (!project || !current || !current.inProject) return null;
+  const m = new Map();
+  for (const [p, f] of project.files) m.set(p, f.text);
+  return m;
+}
+
 async function analyzeCurrent(lang) {
-  const result = await analyzeText({ path: current.path, text: current.text, langOverride: lang || '', getParser });
+  const result = await analyzeText({ path: current.path, text: current.text, langOverride: lang || '', getParser, projectFiles: projectTexts() });
   if (project && current.inProject) result.links = crossLinks(project, current.path, result);
   return result;
 }
@@ -56,7 +64,9 @@ const handlers = {
       project = createProject(z.files);
       await indexProject(project, (path, text) => analyzeText({ path, text, getParser }), (n, path) => { if (n % 5 === 1) progress(`索引を作成中… ${n} 件目: ${path.slice(-40)}`); });
       const files = listFiles(project);
-      const first = files.find((f) => f.indexed) || files[0];
+      // HTML があればページの入口として最初に開く（index.html を優先）。なければ従来どおり。
+      const htmls = files.filter((f) => f.lang === 'html');
+      const first = htmls.find((f) => /(^|\/)index\.html?$/i.test(f.path)) || htmls[0] || files.find((f) => f.indexed) || files[0];
       current = { path: first.path, text: project.files.get(first.path).text, inProject: true };
       return { kind: 'zip', files, skipped: z.skipped.slice(0, 300), skippedCount: z.skipped.length, notIndexed: project.notIndexed.length, result: await analyzeCurrent('') };
     }
